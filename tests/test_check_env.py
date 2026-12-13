@@ -12,6 +12,7 @@ FAKE = {
     "TELEGRAM_BOT_TOKEN": "fake-telegram-G7h8",
     "TELEGRAM_CHAT_ID": "424242",
     "TOTP_SECRET": "fake-totp-I9j0",
+    "KAVACH_ADMIN_TOKEN": "fake-admin-K1l2",
 }
 
 
