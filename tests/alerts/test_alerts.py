@@ -130,13 +130,16 @@ async def test_live_events_held_frozen_and_a_list_in_a_mandate_diff():
     done = Event(2, "approval", 1000.0, {**pending, "status": "approved"})
     assert await dispatcher.handle(done) is None  # resolving it is not a new alert
 
-    def ladder(seq, mode, cause):
-        return Event(seq, "ladder", 1000.0, {"key": "agent-01", "to_mode": mode, "cause": cause, "ts": 1000.0})
+    def ladder(seq, mode, cause, reasons):
+        data = {"key": "agent-01", "to_mode": mode, "cause": cause, "ts": 1000.0, "numbers": {"reasons": reasons}}
+        return Event(seq, "ladder", 1000.0, data)
 
-    l3 = await dispatcher.handle(ladder(3, "L3_RISK_REDUCING", "LEVERAGE_ABOVE_LANE"))
-    frozen = await dispatcher.handle(ladder(4, "FROZEN_2FA", "leaked key pattern: an order in SOL"))
-    assert l3["kind"] == "l3" and "Only risk-reducing orders go through now" in l3["text"]
+    l3 = await dispatcher.handle(ladder(3, "L3_RISK_REDUCING", "lane broken", ["LEVERAGE_ABOVE_LANE"]))
+    pattern = "leaked-key pattern: an order in SOL, which this key never traded"
+    frozen = await dispatcher.handle(ladder(4, "FROZEN_2FA", pattern, ["SYMBOL_NOT_IN_LANE"]))
+    assert l3["kind"] == "l3" and "broke its lane: LEVERAGE_ABOVE_LANE. Only risk-reducing" in l3["text"]
     assert frozen["kind"] == "frozen" and "Every order is refused" in frozen["text"]  # not hidden behind the L3 one
+    assert f"key is frozen: {pattern} (SYMBOL_NOT_IN_LANE)." in frozen["text"]
     diff = {"underlying": {"mandate": ["BTC"], "order": "PEPE"}, "leverage": {"mandate": "3x", "order": "20x"}}
     breach = Event(5, "mandate", 1000.0, {"kind": "breach", "strategy": "btc-3x-trend", "diff": diff})
     assert "left its mandate: underlying BTC -> PEPE; leverage 3x -> 20x." in (await dispatcher.handle(breach))["text"]
