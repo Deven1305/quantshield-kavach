@@ -90,6 +90,8 @@ class Settings(BaseSettings):
     # auto = testnet when Delta keys are set, otherwise the offline dry-run venue that never trades.
     kavach_venue: Literal["auto", "testnet", "dryrun", "replay"] = "auto"
     kavach_db_path: str = "data/kavach.duckdb"
+    # With a live feed, state older than this makes risk-increasing orders fail safe.
+    kavach_stale_after_seconds: float = 3.0
 
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
