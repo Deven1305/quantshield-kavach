@@ -1,0 +1,57 @@
+"""The composed server: venue choice, start-up and shutdown, and the test bot against a dry-run gateway."""
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from kavach.config import Settings
+from kavach.gateway.app import create_app
+from kavach.server import choose_venue, make_lifespan, token_map
+from kavach.sims.bots.test_bot import run
+from kavach.venue.delta_testnet import DeltaTestnetVenue
+from kavach.venue.dryrun import DryRunVenue
+
+KEYS = "riya-7f2a:tok-riya,agent-01:tok-agent,fleet:tok-fleet"
+
+
+@pytest.fixture(autouse=True)
+def clean_environment(monkeypatch):
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+
+
+def settings(**values) -> Settings:
+    return Settings(_env_file=None, kavach_client_keys=SecretStr(KEYS), **values)
+
+
+def test_auto_venue_is_dry_run_without_keys_and_testnet_with_them():
+    assert isinstance(choose_venue(settings()), DryRunVenue)
+    keyed = settings(delta_api_key=SecretStr("k"), delta_api_secret=SecretStr("s"))
+    assert isinstance(choose_venue(keyed), DeltaTestnetVenue)
+
+
+def test_testnet_venue_refuses_to_start_without_keys():
+    with pytest.raises(RuntimeError, match="DELTA_API_KEY"):
+        choose_venue(settings(kavach_venue="testnet"))
+
+
+def test_token_map_inverts_client_keys():
+    assert token_map(settings()) == {"tok-riya": "riya-7f2a", "tok-agent": "agent-01", "tok-fleet": "fleet"}
+
+
+async def test_test_bot_against_a_dry_run_gateway(tmp_path):
+    app = create_app()
+    lifespan = make_lifespan(settings(kavach_admin_token=SecretStr("admin")), db=tmp_path / "kavach.duckdb")
+    async with lifespan(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://kavach") as client:
+            outcomes = await run(client, {"fleet": "tok-fleet", "riya-7f2a": "tok-riya"})
+            health = (await client.get("/kavach/health")).json()
+    statuses = [o.status for o in outcomes]
+    assert health == {"ok": True, "venue": "dry-run"}
+    assert statuses[:5] == [200, 403, 403, 403, 202]
+    assert "SIZE_ABOVE_LANE" in outcomes[1].detail
+    assert "SYMBOL_NOT_IN_LANE" in outcomes[2].detail
+    assert "LEVERAGE_ABOVE_LANE" in outcomes[3].detail
+    assert outcomes[5].label.startswith("cancel order") and outcomes[5].status == 200
+    assert (tmp_path / "kavach.duckdb").exists()
