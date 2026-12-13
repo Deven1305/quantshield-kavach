@@ -21,6 +21,13 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from kavach.actions.api import create_actions_router
+from kavach.actions.engine import ActionEngine
+from kavach.actions.flatten import Flattener
+from kavach.actions.heartbeat import HeartbeatKeeper
+from kavach.actions.log import ActionLog
+from kavach.actions.runner import LadderRunner, build_ladder
+from kavach.actions.throttle import ThrottleBook
 from kavach.config import REPO_ROOT, Settings, get_settings
 from kavach.delta.rest import DeltaRest
 from kavach.delta.ws import DeltaWS
@@ -95,6 +102,7 @@ async def build_service(
     venue: Venue | None = None,
     db: str | Path | None = None,
     lane_store: LaneStore | None = None,
+    throttles: ThrottleBook | None = None,
 ) -> GatewayService:
     venue = venue or choose_venue(settings)
     products = await venue.load_products()
@@ -110,6 +118,7 @@ async def build_service(
         metrics=GatewayMetrics(),
         approvals=ApprovalBook(),
         tokens=token_map(settings),
+        throttle=throttles.exceeded if throttles is not None else None,
         totp_secret=settings.totp_secret.get_secret_value() if settings.totp_secret else None,
     )
 
@@ -163,6 +172,14 @@ def start_testnet_feed(settings: Settings, service: GatewayService) -> list[asyn
     return [asyncio.create_task(run())]
 
 
+def build_heartbeat(service: GatewayService, watcher: Watcher) -> HeartbeatKeeper | None:
+    """Delta's dead man's switch, on the testnet venue only (the dry run has no exchange to cancel orders)."""
+    venue = service.venue
+    if not isinstance(venue, DeltaTestnetVenue):
+        return None
+    return HeartbeatKeeper(venue.rest, healthy=watcher.healthy)
+
+
 async def load_forecaster(watcher: Watcher, kind: str) -> None:
     """Toto takes seconds to load: it loads off the event loop while the watch runs on the EWMA."""
     watcher.set_forecaster(await asyncio.to_thread(build_forecaster, kind))
@@ -205,7 +222,8 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
         async with contextlib.AsyncExitStack() as stack:
             lane_store = LaneStore(db if db is not None else db_path(resolved))
             stack.callback(lane_store.close)
-            service = await build_service(resolved, db=db, lane_store=lane_store)
+            throttles = ThrottleBook()
+            service = await build_service(resolved, db=db, lane_store=lane_store, throttles=throttles)
             stack.push_async_callback(service.venue.aclose)
             stack.callback(service.decision_log.close)
             lanes = LaneService(lane_store, service, sources=SHADOW_WEEKS)
@@ -222,8 +240,17 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             stack.callback(lambda: watcher.forecaster.close() if watcher.forecaster is not None else None)
             app.state.gateway = service
             app.state.lanes = lanes
+            action_log = ActionLog(db if db is not None else db_path(resolved))
+            stack.callback(action_log.close)
+            engine = ActionEngine(service, throttles=throttles, flattener=Flattener(service), action_log=action_log)
+            ladder = LadderRunner(build_ladder(service), engine, service)
+            keeper = build_heartbeat(service, watcher)
             app.state.watcher = watcher
             app.state.watch_log = watch_log
+            app.state.ladder = ladder
+            app.state.engine = engine
+            app.state.action_log = action_log
+            app.state.heartbeat = keeper
             token = resolved.kavach_admin_token
             app.state.admin_token = token.get_secret_value() if token else None
             tasks = [
@@ -231,6 +258,8 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
                 asyncio.create_task(publish_state(service)),
                 asyncio.create_task(watcher.run()),
                 asyncio.create_task(load_forecaster(watcher, resolved.forecaster)),
+                asyncio.create_task(ladder.run()),
+                *([asyncio.create_task(keeper.run())] if keeper is not None else []),
                 *start_testnet_feed(resolved, service),
                 *seed_testnet_stress(service, watcher),
             ]
@@ -247,7 +276,10 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
 
 
 def create_server_app(settings: Settings | None = None, *, db: str | Path | None = None) -> FastAPI:
-    return create_app(lifespan=make_lifespan(settings, db=db), routers=[create_lane_router(), create_watch_router()])
+    return create_app(
+        lifespan=make_lifespan(settings, db=db),
+        routers=[create_lane_router(), create_watch_router(), create_actions_router()],
+    )
 
 
 app = create_server_app()
