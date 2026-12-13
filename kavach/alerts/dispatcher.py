@@ -143,6 +143,9 @@ class AlertDispatcher:
                 else:  # persistent drift
                     fields |= {"cause": "drift", "strong_ticks": numbers.get("strong_ticks", "?"),
                                "window": numbers.get("window", "?")}  # fmt: skip
+            elif kind == "frozen":  # the pattern that froze it, then the codes of the order that showed it
+                codes = ", ".join(numbers.get("reasons") or [])
+                fields |= {"reasons": f"{data.get('cause')} ({codes})" if codes else str(data.get("cause"))}
             else:
                 fields |= {"reasons": ", ".join(numbers.get("reasons") or [str(data.get("cause"))])}
             return kind, key, fields
