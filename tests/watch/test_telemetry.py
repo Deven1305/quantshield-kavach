@@ -66,3 +66,13 @@ def test_mean_size_uses_the_last_minute_and_holds_while_idle():
     assert mean(T0 + 45) == 100
     assert mean(T0 + 70) == 150  # the first order left the window
     assert mean(T0 + 500) == 150  # idle: the last typical size holds
+
+
+def test_the_sampler_can_watch_a_chosen_set_of_keys():
+    clock = Clock()
+    state = StateCache(clock=clock)
+    for key in ("riya", "fleet-01", "fleet-02"):
+        state.record_sent(key)
+    sampler = TelemetrySampler(state)
+    assert set(sampler.sample(T0, only=frozenset({"riya"}))) == {"riya"}
+    assert set(sampler.sample(T0 + 1)) == {"riya", "fleet-01", "fleet-02"}

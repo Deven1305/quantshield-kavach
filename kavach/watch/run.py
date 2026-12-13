@@ -50,6 +50,7 @@ class WatchConfig:
     toto_horizon: int = 10
     toto_context: int = 512
     stress_symbol: str = "BTCUSD"
+    keys: frozenset[str] | None = None  # watch only these keys (None: every key in the state)
 
 
 def _slice(forecast: Forecast, row: int, step: int) -> Forecast:
@@ -159,7 +160,7 @@ class Watcher:
         """Reads of the state cache: on the event loop thread, where the gateway writes it."""
         self._ticks += 1
         self.last_tick_monotonic = time.monotonic()
-        return self.sampler.sample(now), self._stress_tick(now)
+        return self.sampler.sample(now, only=self.config.keys), self._stress_tick(now)
 
     def _score(self, now: float, vectors: dict[str, np.ndarray], stress: StressReading | None) -> list[dict[str, Any]]:
         """The numpy work (scores, detectors, next forecasts) on data the watcher owns: safe off the event loop."""
