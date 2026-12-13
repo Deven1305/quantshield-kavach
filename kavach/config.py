@@ -85,6 +85,11 @@ class Settings(BaseSettings):
     public_data_base_url: str = "https://api.india.delta.exchange"
 
     kavach_client_keys: SecretStr | None = None
+    # Owner actions on the dashboard (approvals, resume, scenarios); without it those routes stay disabled.
+    kavach_admin_token: SecretStr | None = None
+    # auto = testnet when Delta keys are set, otherwise the offline dry-run venue that never trades.
+    kavach_venue: Literal["auto", "testnet", "dryrun", "replay"] = "auto"
+    kavach_db_path: str = "data/kavach.duckdb"
 
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
