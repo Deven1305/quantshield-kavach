@@ -13,7 +13,7 @@ Fees and margin rates are parameters; the defaults are round numbers, not Delta'
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -74,11 +74,16 @@ class ReplayVenue:
         clock: Callable[[], float],
         config: ReplayConfig | None = None,
         on_fill: Callable[[Fill], None] | None = None,
+        defer_fills: bool = False,
     ) -> None:
         self.market = market
         self.config = config or ReplayConfig()
         self._clock = clock
-        self._on_fill = on_fill
+        self.on_fill = on_fill
+        # A server books fills by the order's owner, which the gate records only after the venue answers: deliver
+        # immediate fills on the next advance instead of inside the order call.
+        self._defer = defer_fills
+        self._pending: list[Fill] = []
         self._products = list(market.products.values())
         self._by_symbol = dict(market.products)
         self._by_id = {p.id: p for p in self._products}
@@ -173,9 +178,21 @@ class ReplayVenue:
         self.fees += fee
         fill = Fill(t, order_id, product.symbol, side, size, price, fee, liquidation)
         self.fills.append(fill)
-        if self._on_fill is not None:
-            self._on_fill(fill)
+        if self.on_fill is not None:
+            if self._defer:
+                self._pending.append(fill)
+            else:
+                self.on_fill(fill)
         return fill
+
+    def now(self) -> float:
+        return self._clock()
+
+    def deliver_fills(self) -> None:
+        pending, self._pending = self._pending, []
+        for fill in pending:
+            if self.on_fill is not None:
+                self.on_fill(fill)
 
     def _taker_price(self, product: Product, side: str, t: float) -> float:
         sign = 1 if side == "buy" else -1
@@ -254,6 +271,7 @@ class ReplayVenue:
 
     def advance(self, t: float) -> list[Fill]:
         """Fill resting limit orders the price crossed, then liquidate if equity is under the maintenance margin."""
+        self.deliver_fills()
         fills = []
         for order_id, order in list(self.open_orders.items()):
             if self.liquidated:
@@ -381,7 +399,3 @@ def principal_fills(principal: str, state_apply: Callable[..., Any]) -> Callable
         )
 
     return apply
-
-
-def symbols(products: Iterable[Product]) -> list[str]:
-    return [p.symbol for p in products]

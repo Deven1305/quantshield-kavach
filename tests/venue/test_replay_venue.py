@@ -111,7 +111,7 @@ async def test_liquidation_closes_everything_and_refuses_later_orders():
 async def test_fills_reach_kavach_state_and_routes_answer_in_delta_shapes():
     clock, v = venue()
     state = StateCache(clock=clock, product_lookup={p.symbol: p for p in PRODUCTS}.get)
-    v._on_fill = principal_fills("riya", state.apply_fill)
+    v.on_fill = principal_fills("riya", state.apply_fill)
     await place(v, product_symbol="P-BTC-112000-171025", side="sell", size=100)
     assert state.snapshot("riya").positions["P-BTC-112000-171025"].size == -100
     ticker = (await v.forward("GET", "/v2/tickers/P-BTC-112000-171025")).payload["result"]
