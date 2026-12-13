@@ -52,7 +52,9 @@ def test_order_path_imports_only_approved_packages():
     output = subprocess.run(probe, capture_output=True, text=True, check=True).stdout  # noqa: S603
     modules = json.loads(output)
     top_level = {name.split(".")[0] for name in modules}
-    unapproved = top_level - set(sys.stdlib_module_names) - APPROVED
+    # Linux builds generate a per-platform standard-library module that stdlib_module_names does not list.
+    stdlib = set(sys.stdlib_module_names) | {name for name in top_level if name.startswith("_sysconfigdata")}
+    unapproved = top_level - stdlib - APPROVED
     assert not unapproved, f"order path imports unapproved packages: {sorted(unapproved)}"
     leaked = [name for name in modules if name.startswith(FORBIDDEN_KAVACH)]
     assert not leaked, f"order path imports {leaked}"
