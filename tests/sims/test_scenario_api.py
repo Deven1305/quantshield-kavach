@@ -38,6 +38,7 @@ async def test_scenario_one_runs_from_the_dashboard_route(tmp_path):
             status = (await client.get("/kavach/scenarios/s1")).json()
             assert status["running"] is False and status["error"] is None
             assert status["report"][0].startswith("Scenario 1")
+            assert (await client.post("/kavach/scenarios/s1/stop")).status_code == 409  # it has finished
             events = app.state.gateway.bus.recent("scenario", limit=1000)
             kinds = {e.data["kind"] for e in events if e.data["scenario"] == "s1_crash"}
             assert {"point", "timeline", "result"} <= kinds <= {"start", "point", "timeline", "watch", "herd", "result"}
@@ -67,6 +68,25 @@ async def test_one_scenario_at_a_time():
     gate.set()
     await asyncio.to_thread(runner.join, 30)
     assert runner.running is False and runner.state["report"] is not None
+
+
+async def test_the_presenter_can_stop_scenario_one():
+    loop, bus = asyncio.get_running_loop(), EventBus()
+    runner = ScenarioRunner(bus, loop)
+    assert runner.stop() is False  # nothing runs yet
+
+    async def slow(_t):
+        await asyncio.sleep(0.01)
+
+    runner.start_s1(speed=0, pace_from=0, config=S1Config(), pace=slow)  # the full replay, a sample at a time
+    await asyncio.sleep(0.5)
+    assert runner.stop() is True
+    await asyncio.to_thread(runner.join, 30)
+    await asyncio.sleep(0.05)  # let the loop run the publishes the thread scheduled
+    assert runner.running is False and runner.state["stopped"] is True
+    assert runner.state["report"] is None and runner.state["error"] is None
+    kinds = [e.data["kind"] for e in bus.recent("scenario", limit=1000)]
+    assert kinds[0] == "start" and kinds[-1] == "stopped" and "result" not in kinds
 
 
 async def test_scenarios_two_and_three_from_the_dashboard(tmp_path):
@@ -99,6 +119,8 @@ async def test_scenarios_two_and_three_from_the_dashboard(tmp_path):
             )
             assert result["breach"]["diff"]["leverage"] == {"mandate": "3x", "order": "20x"}
             assert any(e.data.get("kind") == "breach" for e in bus.recent("mandate", limit=200))
+            counted = app.state.gateway.metrics.summary()  # the ribbon's counters include the copy engine's checks
+            assert counted["reasons"]["MANDATE_LEVERAGE"] >= 1 and counted["outcomes"]["denied"] >= 3
             sent = app.state.gateway.venue.order_calls
             assert not [
                 c for c in sent if (c.body or {}).get("product_symbol") == "SOLUSD"
