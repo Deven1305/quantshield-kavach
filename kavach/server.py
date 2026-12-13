@@ -31,8 +31,12 @@ from kavach.gateway.decision_log import DecisionLog
 from kavach.gateway.entities import EntityStore
 from kavach.gateway.metrics import GatewayMetrics
 from kavach.gateway.service import GatewayService
+from kavach.lanes.api import create_lane_router
+from kavach.lanes.service import LaneService, bootstrap_lanes
+from kavach.lanes.store import LaneStore
 from kavach.sims.catalog import default_catalog
-from kavach.sims.principals import DEMO_PRINCIPALS, RIYA_ID
+from kavach.sims.data.shadow_week import fleet_shadow_week, riya_shadow_week
+from kavach.sims.principals import DEMO_PRINCIPALS, FLEET_ID, RIYA_ID
 from kavach.state.cache import StateCache
 from kavach.state.feed import DeltaStateFeed, market_symbols
 from kavach.venue.base import Venue
@@ -42,6 +46,8 @@ from kavach.venue.dryrun import DryRunVenue
 log = logging.getLogger("kavach.server")
 
 STATE_PUBLISH_SECONDS = 1.0
+# Shadow weeks the lane service learns from (modelled data); keys without one get their archetype template.
+LANE_SOURCES = {RIYA_ID: riya_shadow_week, FLEET_ID: lambda: fleet_shadow_week()["fleet-01"]}
 
 DRYRUN_MARKS = {
     "BTCUSD": Decimal("90000"),
@@ -81,11 +87,16 @@ def db_path(settings: Settings) -> Path:
 
 
 async def build_service(
-    settings: Settings, *, venue: Venue | None = None, db: str | Path | None = None
+    settings: Settings,
+    *,
+    venue: Venue | None = None,
+    db: str | Path | None = None,
+    lane_store: LaneStore | None = None,
 ) -> GatewayService:
     venue = venue or choose_venue(settings)
     products = await venue.load_products()
-    store = EntityStore(DEMO_PRINCIPALS, products)
+    principals = bootstrap_lanes(lane_store, DEMO_PRINCIPALS) if lane_store is not None else list(DEMO_PRINCIPALS)
+    store = EntityStore(principals, products)
     return GatewayService(
         store=store,
         engine=DecisionEngine(),
@@ -153,8 +164,12 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resolved = settings or get_settings()
-        service = await build_service(resolved, db=db)
+        lane_store = LaneStore(db if db is not None else db_path(resolved))
+        service = await build_service(resolved, db=db, lane_store=lane_store)
+        lanes = LaneService(lane_store, service, sources=LANE_SOURCES)
+        lanes.ensure_learned_draft(RIYA_ID)  # a first run puts Riya's learned lane on the card, awaiting approval
         app.state.gateway = service
+        app.state.lanes = lanes
         app.state.admin_token = resolved.kavach_admin_token.get_secret_value() if resolved.kavach_admin_token else None
         tasks = [
             asyncio.create_task(service.decision_log.run()),
@@ -176,9 +191,14 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
             service.decision_log.close()
+            lane_store.close()
             await service.venue.aclose()
 
     return lifespan
 
 
-app = create_app(lifespan=make_lifespan())
+def create_server_app(settings: Settings | None = None, *, db: str | Path | None = None) -> FastAPI:
+    return create_app(lifespan=make_lifespan(settings, db=db), routers=[create_lane_router()])
+
+
+app = create_server_app()
