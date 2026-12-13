@@ -53,14 +53,22 @@ class EventBus:
         events = [e for e in self._history if topic is None or e.topic == topic]
         return events[-limit:]
 
-    async def subscribe(self, *, replay: int = 0) -> AsyncIterator[Event]:
+    async def subscribe(self, *, replay: int = 0, heartbeat: float | None = None) -> AsyncIterator[Event | None]:
+        """Yield events as they arrive. With ``heartbeat``, yield None after that many idle seconds (for SSE pings);
+        the wait is cancelled inside the generator, so an idle stream stays open."""
         queue: asyncio.Queue[Event] = asyncio.Queue(maxsize=self._queue_size)
         for event in list(self._history)[-replay:] if replay else []:
             queue.put_nowait(event)
         self._subscribers.add(queue)
         try:
             while True:
-                yield await queue.get()
+                if heartbeat is None:
+                    yield await queue.get()
+                    continue
+                try:
+                    yield await asyncio.wait_for(queue.get(), timeout=heartbeat)
+                except TimeoutError:
+                    yield None
         finally:
             self._subscribers.discard(queue)
 
