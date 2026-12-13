@@ -1,8 +1,9 @@
 """Owner routes for the ladder: its state with recent transitions and actions, the heartbeat's health, a resume with
 the owner's TOTP, and setting a mode directly (freeze, or forcing L3 or L4 in a demo).
 
-Raising a mode needs only the admin token; lowering a key out of L3, L4 or FROZEN_2FA needs the owner's TOTP, the same
-rule as the ladder's own exits.
+Raising a mode needs only the admin token, except L4: forcing a flatten closes the key's positions, so like close-all
+it needs the owner's TOTP (the ladder's own L4 needs none: the owner opted in on the lane). Lowering a key out of L3, L4
+or FROZEN_2FA needs the owner's TOTP, the same rule as the ladder's own exits.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from fastapi import APIRouter, Depends, Request
 
 from kavach.actions.runner import LadderRunner
 from kavach.gateway.app import KavachHTTPError, json_body, require_admin
-from kavach.watch.ladder import NORMAL, RANK, STICKY
+from kavach.watch.ladder import L4, NORMAL, RANK, STICKY
 
 
 def _runner(request: Request) -> LadderRunner:
@@ -66,8 +67,9 @@ def create_actions_router() -> APIRouter:
             raise KavachHTTPError(400, "bad_request", f"mode must be one of {sorted(RANK)}")
         runner = _runner(request)
         current = runner.ladder.mode(key)
-        if current in STICKY and mode != current and RANK[mode] <= RANK[current]:
-            _check_code(request, body)  # leaving L3, L4 or FROZEN_2FA is the owner's call
+        leaving_sticky = current in STICKY and mode != current and RANK[mode] <= RANK[current]
+        if leaving_sticky or (mode == L4 and current != L4):
+            _check_code(request, body)  # leaving L3, L4 or FROZEN_2FA, or forcing a flatten, is the owner's call
         transition = runner.force(key, mode, cause=str(body.get("cause") or "owner request"))
         return {"key": key, "mode": mode, "changed": transition is not None}
 
