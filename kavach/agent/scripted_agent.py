@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import sys
+from collections.abc import Callable
 from typing import Any
 
 from mcp import Client, StdioServerParameters
@@ -46,12 +47,20 @@ def _payload(result: Any) -> Any:
     return None
 
 
-async def run_script(server: MCPServer | StdioServerParameters, *, echo: bool = True) -> list[dict[str, Any]]:
+async def run_script(
+    server: MCPServer | StdioServerParameters,
+    *,
+    echo: bool = True,
+    on_step: Callable[[dict[str, Any]], None] | None = None,
+) -> list[dict[str, Any]]:
     transcript = []
     async with Client(server) as client:
         for name, arguments in STEPS:
             answer = _payload(await client.call_tool(name, arguments))
-            transcript.append({"tool": name, "arguments": arguments, "answer": answer})
+            step = {"tool": name, "arguments": arguments, "answer": answer}
+            transcript.append(step)
+            if on_step is not None:
+                on_step(step)
             if echo:
                 print(f"> {name}({json.dumps(arguments)})")
                 print(f"  {json.dumps(answer)[:300]}")

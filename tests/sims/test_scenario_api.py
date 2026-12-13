@@ -58,3 +58,48 @@ async def test_one_scenario_at_a_time():
     gate.set()
     await asyncio.to_thread(runner.join, 30)
     assert runner.running is False and runner.state["report"] is not None
+
+
+async def test_scenarios_two_and_three_from_the_dashboard(tmp_path):
+    settings = Settings(
+        _env_file=None,
+        kavach_admin_token=SecretStr("admin"),
+        kavach_client_keys=SecretStr("agent-01:tok-agent"),
+        totp_secret=SecretStr("JBSWY3DPEHPK3PXP"),
+        forecaster="ewma",
+    )
+    app = create_server_app(settings, db=tmp_path / "kavach.duckdb")
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://kavach", headers=ADMIN) as client:
+            assert (await client.post("/kavach/scenarios/s2")).status_code == 202
+            assert (await client.post("/kavach/scenarios/s3")).status_code == 202
+            bus = app.state.gateway.bus
+            for _ in range(200):  # both run as tasks on the server's loop
+                kinds = {(e.data["scenario"], e.data["kind"]) for e in bus.recent("scenario", limit=200)}
+                if {("s2_agent", "result"), ("s3_marketplace", "result")} <= kinds:
+                    break
+                await asyncio.sleep(0.05)
+            steps = [e.data for e in bus.recent("scenario", limit=200) if e.data["kind"] == "step"]
+            answers = [s["answer"]["status"] if isinstance(s["answer"], dict) else "ok" for s in steps]
+            assert answers == ["ok", "denied", "denied", "held_for_2fa"]
+            result = next(
+                e.data
+                for e in bus.recent("scenario", limit=200)
+                if e.data["scenario"] == "s3_marketplace" and e.data["kind"] == "result"
+            )
+            assert result["breach"]["diff"]["leverage"] == {"mandate": "3x", "order": "20x"}
+            assert any(e.data.get("kind") == "breach" for e in bus.recent("mandate", limit=200))
+            sent = app.state.gateway.venue.order_calls
+            assert not [
+                c for c in sent if (c.body or {}).get("product_symbol") == "SOLUSD"
+            ]  # nothing reached the venue
+
+
+async def test_scenario_two_needs_the_agents_key(tmp_path):
+    settings = Settings(_env_file=None, kavach_admin_token=SecretStr("admin"), forecaster="ewma")
+    app = create_server_app(settings, db=tmp_path / "kavach.duckdb")
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://kavach", headers=ADMIN) as client:
+            assert (await client.post("/kavach/scenarios/s2")).status_code == 400

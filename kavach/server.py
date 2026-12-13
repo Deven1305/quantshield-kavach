@@ -48,7 +48,7 @@ from kavach.lanes.service import LaneService, bootstrap_lanes
 from kavach.lanes.sources import SHADOW_WEEKS
 from kavach.lanes.store import LaneStore
 from kavach.sims.catalog import default_catalog
-from kavach.sims.principals import DEMO_PRINCIPALS, RIYA_ID
+from kavach.sims.principals import AGENT_ID, DEMO_PRINCIPALS, RIYA_ID
 from kavach.sims.scenarios.api import ScenarioRunner, create_scenario_router
 from kavach.state.cache import StateCache
 from kavach.state.feed import DeltaStateFeed, market_symbols
@@ -332,6 +332,8 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             app.state.heartbeat = keeper
             token = resolved.kavach_admin_token
             app.state.admin_token = token.get_secret_value() if token else None
+            agent_token = resolved.client_tokens().get(AGENT_ID)
+            app.state.agent_token = agent_token.get_secret_value() if agent_token else None
             tasks = [
                 asyncio.create_task(service.decision_log.run()),
                 asyncio.create_task(publish_state(service)),

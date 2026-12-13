@@ -4,6 +4,8 @@ with its own replay clock, not the live stack), publishing ``scenario`` events o
 
     POST /kavach/scenarios/s1   {"speed": 60, "pace_from": "20:40"}   start (409 while one runs)
     GET  /kavach/scenarios/s1                                         status, and the report when done
+    POST /kavach/scenarios/s2   the scripted agent, as the agent's key, through this server's own gate
+    POST /kavach/scenarios/s3   the Marketplace scenario, publishing its mandate events here
 """
 
 from __future__ import annotations
@@ -14,11 +16,16 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, Request
 
+from kavach.agent.mcp_server import build_server
+from kavach.agent.scripted_agent import run_script
 from kavach.gateway.app import KavachHTTPError, json_body, require_admin
 from kavach.gateway.bus import EventBus
 from kavach.sims.scenarios.s1_crash import S1Config, report, run_s1
+from kavach.sims.scenarios.s3_marketplace import report as report_s3
+from kavach.sims.scenarios.s3_marketplace import run_s3
 from kavach.venue.replay_market import utc
 
 
@@ -114,4 +121,49 @@ def create_scenario_router() -> APIRouter:
     async def status(request: Request) -> dict[str, Any]:
         return dict(_runner(request).state)
 
+    @router.post("/s2", status_code=202)
+    async def start_s2(request: Request) -> dict[str, Any]:
+        token = getattr(request.app.state, "agent_token", None)
+        if not token:
+            raise KavachHTTPError(400, "AGENT_KEY_NOT_SET", "set agent-01 in KAVACH_CLIENT_KEYS to run the agent")
+        bus: EventBus = request.app.state.gateway.bus
+        app = request.app
+
+        async def run() -> None:
+            bus.publish("scenario", {"scenario": "s2_agent", "kind": "start"})
+            transport = httpx.ASGITransport(app=app)
+            headers = {"kavach-key": token}
+            async with httpx.AsyncClient(transport=transport, base_url="http://kavach", headers=headers) as http:
+                steps = await run_script(
+                    build_server(http),
+                    echo=False,
+                    on_step=lambda s: bus.publish("scenario", {"scenario": "s2_agent", "kind": "step", **s}),
+                )
+            bus.publish("scenario", {"scenario": "s2_agent", "kind": "result", "steps": len(steps)})
+
+        _keep(request, asyncio.create_task(run()))
+        return {"started": True}
+
+    @router.post("/s3", status_code=202)
+    async def start_s3(request: Request) -> dict[str, Any]:
+        bus: EventBus = request.app.state.gateway.bus
+
+        async def run() -> None:
+            bus.publish("scenario", {"scenario": "s3_marketplace", "kind": "start"})
+            result = await run_s3(publish_bus=bus)
+            summary = {"mandate": result.mandate, "breach": result.breach, "subscribers": result.subscribers}
+            bus.publish(
+                "scenario", {"scenario": "s3_marketplace", "kind": "result", "report": report_s3(result), **summary}
+            )
+
+        _keep(request, asyncio.create_task(run()))
+        return {"started": True}
+
     return router
+
+
+def _keep(request: Request, task: asyncio.Task[None]) -> None:
+    """Hold a reference so the task is not collected while it runs."""
+    tasks: set[asyncio.Task[None]] = request.app.state.__dict__.setdefault("scenario_tasks", set())
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
