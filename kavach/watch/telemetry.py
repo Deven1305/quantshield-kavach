@@ -78,6 +78,7 @@ class TelemetrySampler:
         self._slope_window = slope_window
         self._rings: dict[str, TelemetryRing] = {}
         self._sizes: dict[str, deque[tuple[float, int]]] = defaultdict(deque)
+        self._last_size: dict[str, float] = {}
         self._upnl: dict[str, deque[tuple[float, float]]] = defaultdict(deque)
 
     def observe_decision(self, data: Mapping[str, Any]) -> None:
@@ -95,12 +96,15 @@ class TelemetrySampler:
         return self._rings[key]
 
     def _mean_size(self, key: str, now: float) -> float:
+        """Mean order size over the last minute; while the key is idle it keeps its last value (an idle key's typical
+        order did not shrink to zero: the pace shows the idling)."""
         sizes = self._sizes.get(key)
-        if not sizes:
-            return 0.0
-        while sizes and sizes[0][0] <= now - self._size_window:
-            sizes.popleft()
-        return float(np.mean([s for _, s in sizes])) if sizes else 0.0
+        if sizes:
+            while sizes and sizes[0][0] <= now - self._size_window:
+                sizes.popleft()
+            if sizes:
+                self._last_size[key] = float(np.mean([s for _, s in sizes]))
+        return self._last_size.get(key, 0.0)
 
     def sample(self, now: float) -> dict[str, np.ndarray]:
         """One vector per key, appended to its ring and returned."""

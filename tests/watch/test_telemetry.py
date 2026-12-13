@@ -56,9 +56,13 @@ def test_sampler_reads_every_feature_from_state_and_decisions():
     assert len(sampler.ring("riya")) == 4 and sampler.keys() == ["riya"]
 
 
-def test_order_sizes_age_out_of_the_mean():
+def test_mean_size_uses_the_last_minute_and_holds_while_idle():
     clock = Clock()
     sampler = TelemetrySampler(StateCache(clock=clock), size_window=60)
+    mean = lambda now: dict(zip(FEATURES, sampler.sample(now)["agent"], strict=True))["mean_size"]  # noqa: E731
     sampler.observe_decision({"ts": T0, "principal": "agent", "action": "PlaceOrder", "size": 50})
-    assert dict(zip(FEATURES, sampler.sample(T0 + 30)["agent"], strict=True))["mean_size"] == 50
-    assert dict(zip(FEATURES, sampler.sample(T0 + 61)["agent"], strict=True))["mean_size"] == 0
+    assert mean(T0 + 30) == 50
+    sampler.observe_decision({"ts": T0 + 40, "principal": "agent", "action": "PlaceOrder", "size": 150})
+    assert mean(T0 + 45) == 100
+    assert mean(T0 + 70) == 150  # the first order left the window
+    assert mean(T0 + 500) == 150  # idle: the last typical size holds
