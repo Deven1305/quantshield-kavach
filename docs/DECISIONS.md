@@ -106,3 +106,10 @@ Facts behind these decisions, with sources, are in `docs/RESEARCH_LOG.md`.
 - **Why:** the gate is never without a lane, and nothing learned or edited reaches it without the owner's second factor.
   A lane that would make a policy error (Cedar skips an erroring policy) is never published.
 - **Alternatives:** starting with no lane (every order, including risk-reducing ones, would be refused until approval).
+
+## 2026-12-13 matplotlib, for the calibration plot only
+- **Decision:** matplotlib 3.11.2 is a development dependency, used by `kavach/tools/calibration.py` to draw
+  `docs/calibration.png`.
+- **Why:** the plot is made offline and committed; nothing the server runs imports matplotlib.
+- **Alternatives:** a hand-written SVG (more code for one chart).
+
