@@ -27,3 +27,26 @@ async def test_flatten_reports_the_residual_when_nothing_fills(gateway, flattene
     assert report["flat"] is False and report["residual"] == {"BTCUSD": -40}
     assert len(report["orders"]) == 12 and {o["side"] for o in report["orders"]} == {"buy"}  # 3 rounds of 4 slices
     assert {o["limit_price"] for o in report["orders"]} == {"101500"}
+
+
+async def test_options_close_first_and_the_hedge_goes_last(gateway, flattener):
+    put = "P-BTC-112000-171025"
+    gateway.state.set_mark(put, Decimal("2000"))
+    gateway.state.set_position(RIYA_ID, put, -100, Decimal("1500"))
+    gateway.state.set_position(RIYA_ID, "BTCUSD", -30, Decimal("100000"))
+    report = (await flattener.run(RIYA_ID)).as_dict()
+    symbols = [o["symbol"] for o in report["orders"]]
+    assert report["flat"] and symbols.index("BTCUSD") > max(i for i, s in enumerate(symbols) if s == put)
+    put_prices = {o["limit_price"] for o in report["orders"] if o["symbol"] == put}
+    assert put_prices == {"2200"}  # options get a 10% band: their books are wider
+
+
+async def test_the_hedge_stays_while_an_option_cannot_close(gateway, flattener):
+    put = "P-BTC-112000-171025"
+    gateway.venue.fill = False
+    gateway.state.set_mark(put, Decimal("2000"))
+    gateway.state.set_position(RIYA_ID, put, -100, Decimal("1500"))
+    gateway.state.set_position(RIYA_ID, "BTCUSD", -30, Decimal("100000"))
+    report = (await flattener.run(RIYA_ID)).as_dict()
+    assert {o["symbol"] for o in report["orders"]} == {put}  # never closes the hedge of an open option
+    assert report["residual"] == {put: -100, "BTCUSD": -30}
