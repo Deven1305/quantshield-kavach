@@ -145,3 +145,16 @@ def test_score_uses_the_band_and_the_floors():
     flat = Forecast(p50, p50, p50, model="t", elapsed_ms=0)  # no spread: the floors decide
     value, terms = score(np.array([[11.0, np.nan]]), flat, np.array([0.5, 0.01]))
     assert terms[0].tolist() == [2.0, 0.0]  # a missing observation is not drift
+
+
+@pytest.mark.parametrize("method", ["w1acas", "aci"])
+def test_tied_scores_do_not_alarm(method):
+    # Floors make many scores exactly equal (each delta step over the floor): a tie with the running maximum is not
+    # evidence of drift, so the alarm rate stays under alpha instead of matching the share of tied ticks.
+    rng = np.random.default_rng(31)
+    scores = np.where(rng.random(3000) < 0.15, 20.0, rng.random(3000) * 0.1)
+    detector = DriftDetector(0.01, method, window=1000)
+    readings = [detector.update(float(v)) for v in scores]
+    alarms = [r.alarm for r in readings if r.p_value is not None]
+    assert np.mean(alarms) <= 0.015
+    assert conformal_p_value(np.array([1.0, 2.0, 2.0]), 2.0) == pytest.approx(2 / 4)  # ties count as extreme

@@ -8,7 +8,7 @@ the largest term is what the alert names.
 Two detectors turn a score stream into p-values and alarms:
 
 ``W1ACAS`` (Martinez Gil et al., ICLR 2026; a numpy port of IBM granite-tsfm ``tsfm_public/toolkit/w1acas.py``):
-the p-value is a weighted rank of the new score among past scores, ``sum_j w_j [past_j > s] / (1 + sum_j w_j)``, with
+the p-value is a weighted rank of the new score among past scores, ``sum_j w_j [past_j >= s] / (1 + sum_j w_j)``, with
 one weight per recency position. After each score the weights take AdamW steps on the exact 1-Wasserstein distance
 between the last ``batch`` scores' weighted ranks and Uniform(0, 1), then are projected back onto
 {0 <= w <= 1, sum(w) >= ceil(1/alpha - 1)}. Alarm when p < alpha. Our assumptions and the reference's quirks that we
@@ -18,6 +18,12 @@ keep (two optimiser steps per update, AdamW weight decay 0.01, the proximity pri
 alpha_t += gamma (alpha - alarm), so the long-run alarm rate converges to alpha without exchangeability.
 
 Both stay quiet (``p_value`` None) for the first ceil(1/alpha) scores, which only calibrate.
+
+Ties: a past score equal to the new one counts as at least as extreme (the usual conformal convention), and the
+weight update's ranks count only strictly smaller scores to match. The reference counts ties the other way, which
+is harmless for continuous forecast errors but not for ours: the feature floors make many scores exactly equal (each
+0.1 BTC delta step over the floor), and a score tying the running maximum would get p = 0 and alarm. On continuous
+scores both conventions give the same p-values.
 """
 
 from __future__ import annotations
@@ -49,14 +55,14 @@ def score(
 
 
 def conformal_p_value(past: np.ndarray, value: float) -> float:
-    """sum [past > value] / (1 + n): the same rank as W1-ACAS with unit weights. Alarm when p < alpha."""
-    return float((past > value).sum()) / (1.0 + past.size)
+    """sum [past >= value] / (1 + n): the same rank as W1-ACAS with unit weights. Alarm when p < alpha."""
+    return float((past >= value).sum()) / (1.0 + past.size)
 
 
 def w1_loss_and_grad(below: np.ndarray, w: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """The exact 1-Wasserstein distance between weighted ranks and Uniform(0, 1), and its gradient in the weights.
 
-    ``below[k, b, c]`` is 1 when past score c of test point b is <= that test point; ``w`` is (streams, past). The
+    ``below[k, b, c]`` is 1 when past score c of test point b is < that test point; ``w`` is (streams, past). The
     ranks are beta_b = sum_c w_c below_bc / sum_c w_c. Sorted, beta_(i) is compared with the uniform on
     [(i-1)/B, i/B]: the loss is sum_i integral |beta_(i) - u| du. The sort order is held fixed for the gradient, as
     autograd does."""
@@ -171,7 +177,7 @@ class W1ACAS:
     def _fit_weights(self, concat: np.ndarray, past_len: int) -> None:
         tests = concat[:, -self.batch :]
         windows = sliding_window_view(concat[:, :-1], past_len, axis=1)  # (streams, batch, past_len)
-        below = (windows <= tests[:, :, None]).astype(float)
+        below = (windows < tests[:, :, None]).astype(np.float32)  # strict: a tie is not below (see the p-value)
         for _ in range(self.epochs):
             _, grad_w = w1_loss_and_grad(below, self._w[:, -past_len:])
             grad = np.zeros_like(self._w)
@@ -193,7 +199,7 @@ class W1ACAS:
         past_len = length - bt
         past = concat[:, length - 1 - past_len : length - 1]
         w = self._w[:, -past_len:]
-        p = (w * (past > s[:, None])).sum(axis=1) / (1.0 + w.sum(axis=1))
+        p = (w * (past >= s[:, None])).sum(axis=1) / (1.0 + w.sum(axis=1))
         if feasible:
             self._fit_weights(concat, past_len)
         self._store(s, bt)
@@ -218,7 +224,7 @@ class SlidingConformal:
         p = None
         if not self.calibrating:
             past = self._scores[:, : self._n]
-            p = (past > s[:, None]).sum(axis=1) / (1.0 + self._n)
+            p = (past >= s[:, None]).sum(axis=1) / (1.0 + self._n)
         if self._n < self.window:
             self._scores[:, self._n] = s
             self._n += 1
