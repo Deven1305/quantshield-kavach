@@ -1,0 +1,54 @@
+{
+  "keys": 53,
+  "ticks": 10080,
+  "rates": [
+    {
+      "method": "w1acas",
+      "alpha": 0.001,
+      "alarms": 304,
+      "ticks": 479650
+    },
+    {
+      "method": "aci",
+      "alpha": 0.001,
+      "alarms": 472,
+      "ticks": 479650
+    },
+    {
+      "method": "w1acas",
+      "alpha": 0.005,
+      "alarms": 1451,
+      "ticks": 522050
+    },
+    {
+      "method": "aci",
+      "alpha": 0.005,
+      "alarms": 2496,
+      "ticks": 522050
+    },
+    {
+      "method": "w1acas",
+      "alpha": 0.01,
+      "alarms": 3039,
+      "ticks": 527350
+    },
+    {
+      "method": "aci",
+      "alpha": 0.01,
+      "alarms": 5085,
+      "ticks": 527350
+    },
+    {
+      "method": "w1acas",
+      "alpha": 0.05,
+      "alarms": 18683,
+      "ticks": 531590
+    },
+    {
+      "method": "aci",
+      "alpha": 0.05,
+      "alarms": 26214,
+      "ticks": 531590
+    }
+  ]
+}
