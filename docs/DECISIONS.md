@@ -90,3 +90,19 @@ Facts behind these decisions, with sources, are in `docs/RESEARCH_LOG.md`.
 - Development: `pytest` and `pytest-asyncio` (tests, including async code), `respx` (mocks Delta's HTTP API),
   `hypothesis` (property tests for risk logic), `ruff` (lint and format), `mypy` (lenient type checks).
 - **Alternatives:** adding each dependency in the phase that first needs it (more pull requests, versions drift apart).
+
+## 2026-12-13 Lane routes are mounted by the server, outside the gateway package
+- **Decision:** the lane card, learn, edit and approve routes live in `kavach/lanes/api.py`; `kavach/server.py` mounts
+  them with `create_app(routers=...)`. They reuse the gateway's error format and admin check, and they reach the gate only
+  by swapping a compiled lane into the entity store.
+- **Why:** the order path stays free of lane-learning code (numpy, the lane store), and the gate sees a new lane as one
+  atomic swap. The change still went through a pull request because it changes the gateway API.
+- **Alternatives:** routes inside `kavach/gateway` (the order path would import the fitter and the lane store).
+
+## 2026-12-13 Seed lanes are approved automatically; learned lanes need the owner's TOTP
+- **Decision:** on a first run each principal's seed lane is stored as approved v1 (approved_by `seed`); every learned or
+  edited lane is a draft until the owner approves it with a current TOTP code, and it is validated against the real
+  policies before it is recorded as approved.
+- **Why:** the gate is never without a lane, and nothing learned or edited reaches it without the owner's second factor.
+  A lane that would make a policy error (Cedar skips an erroring policy) is never published.
+- **Alternatives:** starting with no lane (every order, including risk-reducing ones, would be refused until approval).
