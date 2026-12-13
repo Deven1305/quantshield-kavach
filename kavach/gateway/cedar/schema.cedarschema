@@ -1,0 +1,54 @@
+// KAVACH Cedar schema. All numbers are Long (Cedar has no floats): size in contracts, leverage x100,
+// delta in milli-BTC, money in whole rupees, pace in orders per minute. Python computes the derived booleans.
+namespace Kavach {
+  type Lane = {
+    allowed_underlyings: Set<String>,
+    allowed_kinds: Set<String>,
+    perp_hedge_only: Bool,
+    allowed_order_types: Set<String>,
+    max_size: Long,
+    max_leverage_x100: Long,
+    max_pace_1m: Long,
+    max_net_delta_milli: Long,
+    day_loss_cap_inr: Long
+  };
+
+  entity ApiKey = {
+    approved: Bool,
+    lane: Lane,
+    lane_mode: String,
+    lane_version: Long,
+    l4_enabled: Bool
+  };
+
+  entity Strategy = {
+    approved: Bool,
+    lane: Lane,
+    lane_mode: String,
+    lane_version: Long
+  };
+
+  entity Product = {
+    symbol: String,
+    kind: String,
+    underlying: String
+  };
+
+  type OrderCtx = {
+    size: Long,
+    leverage_x100: Long,
+    side: String,
+    order_type: String,
+    reduce_only: Bool,
+    risk_reducing: Bool,
+    in_lane_hours: Bool,
+    pace_1m: Long,
+    throttle_exceeded: Bool,
+    abs_net_delta_after_milli: Long,
+    day_loss_inr: Long,
+    owner_2fa_ok: Bool
+  };
+
+  action "PlaceOrder", "EditOrder", "SetLeverage", "CloseAllPositions", "CancelOrder", "CancelAll"
+    appliesTo { principal: [ApiKey, Strategy], resource: [Product], context: OrderCtx };
+}
