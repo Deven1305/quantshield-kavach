@@ -82,7 +82,17 @@ async def run() -> int:
         await asyncio.sleep(1.0)  # let the private socket authenticate and subscribe first
 
         start = time.perf_counter()
-        placed = rest.result(await rest.place_order(order))
+        try:
+            placed = rest.result(await rest.place_order(order))
+        except Exception:
+            # The order may have reached Delta even though the call failed: find it by client_order_id and cancel it.
+            ws.close()
+            listener.cancel()
+            stray = await rest.get_order_by_client_id(client_order_id)
+            if stray is not None:
+                await rest.cancel_order(product_id=product.id, order_id=int(stray["id"]))
+                print(f"placement failed but order {stray['id']} existed; it was cancelled")
+            raise
         order_id = int(placed["id"])
         latency = _ms(start)
         print(
