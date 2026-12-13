@@ -13,7 +13,9 @@ from collections.abc import Callable
 from kavach.actions.engine import ActionEngine
 from kavach.gateway.bus import Event
 from kavach.gateway.service import GatewayService
-from kavach.watch.ladder import Ladder, Transition
+from kavach.watch.ladder import FROZEN, L1, L3, L4, NORMAL, Ladder, Transition
+
+TRIPS = frozenset({L3, L4, FROZEN})
 
 log = logging.getLogger("kavach.actions.runner")
 
@@ -41,8 +43,10 @@ class LadderRunner:
         *,
         clock: Callable[[], float] = time.time,
         tick_seconds: float = 1.0,
+        on_trip: Callable[[Transition], list[tuple[str, str]]] | None = None,
     ) -> None:
         self.ladder = ladder
+        self._on_trip = on_trip
         self.engine = engine
         self._gateway = gateway
         self._clock = clock
@@ -51,7 +55,17 @@ class LadderRunner:
     def _apply(self, transition: Transition | None) -> Transition | None:
         if transition is not None:
             self.engine.apply(transition)
+            if self._on_trip is not None and transition.to_mode in TRIPS:
+                self._warn(transition)
         return transition
+
+    def _warn(self, trip: Transition) -> None:
+        """Look-alikes of a tripped key get an L1 early warning: only keys at NORMAL, and never anything above L1."""
+        for key, cause in self._on_trip(trip) if self._on_trip else []:
+            if self.ladder.mode(key) == NORMAL:
+                warning = self.ladder.force(key, L1, self._clock(), cause=cause)
+                if warning is not None:
+                    self.engine.apply(warning)
 
     def handle(self, event: Event) -> Transition | None:
         if event.topic == "watch":
@@ -71,7 +85,7 @@ class LadderRunner:
                 found.append(transition)
         found.extend(self.ladder.on_tick(now))
         for transition in found:
-            self.engine.apply(transition)
+            self._apply(transition)
         return found
 
     def resume(self, key: str) -> Transition | None:
