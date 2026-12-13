@@ -489,6 +489,10 @@ class GatewayService:
 
     # ------------------------------------------------------------------ owner approvals
 
+    def verify_owner_code(self, code: str | None) -> bool:
+        """The owner's TOTP check, shared by every owner action (close-all, lane approval, resume)."""
+        return verify_totp(self._totp_secret, code)
+
     async def decide_approval(self, approval_id: str, *, code: str | None, approve: bool = True) -> GatewayResult:
         approval = self.approvals.get(approval_id)
         if approval is None:

@@ -15,10 +15,10 @@ from __future__ import annotations
 import contextlib
 import hmac
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from kavach.gateway.bus import EventBus
@@ -28,7 +28,10 @@ SSE_HEARTBEAT_SECONDS = 15.0
 SSE_REPLAY = 300
 
 
-class _HTTPError(Exception):
+class KavachHTTPError(Exception):
+    """An error answered as ``{"success": false, "error": {"code": ..., "message": ...}}`` (also used by routers
+    mounted from outside the gateway package, such as the lane routes)."""
+
     def __init__(self, status_code: int, code: str, message: str = "") -> None:
         super().__init__(code)
         self.status_code = status_code
@@ -43,20 +46,20 @@ def _service(request: Request) -> GatewayService:
 def _principal(request: Request) -> str:
     principal = _service(request).principal_for_token(request.headers.get("kavach-key"))
     if principal is None:
-        raise _HTTPError(401, "KAVACH_UNAUTHORIZED", "send your KAVACH token in the kavach-key header")
+        raise KavachHTTPError(401, "KAVACH_UNAUTHORIZED", "send your KAVACH token in the kavach-key header")
     return principal
 
 
-def _require_admin(request: Request) -> None:
+def require_admin(request: Request) -> None:
     expected: str | None = getattr(request.app.state, "admin_token", None)
     if not expected:
-        raise _HTTPError(503, "ADMIN_TOKEN_NOT_SET", "set KAVACH_ADMIN_TOKEN in .env to enable owner actions")
+        raise KavachHTTPError(503, "ADMIN_TOKEN_NOT_SET", "set KAVACH_ADMIN_TOKEN in .env to enable owner actions")
     supplied = request.headers.get("kavach-admin", "")
     if not hmac.compare_digest(expected.encode(), supplied.encode()):
-        raise _HTTPError(401, "ADMIN_UNAUTHORIZED")
+        raise KavachHTTPError(401, "ADMIN_UNAUTHORIZED")
 
 
-async def _json_body(request: Request) -> dict[str, Any]:
+async def json_body(request: Request) -> dict[str, Any]:
     raw = await request.body()
     if not raw:
         return {}
@@ -92,11 +95,19 @@ async def sse_lines(
             yield f"id: {event.seq}\nevent: {event.topic}\ndata: {json.dumps(event.as_dict(), default=str)}\n\n"
 
 
-def create_app(*, lifespan: Callable[[FastAPI], contextlib.AbstractAsyncContextManager[None]] | None = None) -> FastAPI:
+def create_app(
+    *,
+    lifespan: Callable[[FastAPI], contextlib.AbstractAsyncContextManager[None]] | None = None,
+    routers: Sequence[APIRouter] = (),
+) -> FastAPI:
+    """The gateway app. ``routers`` adds dashboard routes that live outside the gateway package (lanes, scenarios),
+    so the order path never imports them."""
     app = FastAPI(title="KAVACH", version="0.1.0", lifespan=lifespan)
+    for router in routers:
+        app.include_router(router)
 
-    @app.exception_handler(_HTTPError)
-    async def _http_error(_request: Request, exc: _HTTPError) -> JSONResponse:
+    @app.exception_handler(KavachHTTPError)
+    async def _http_error(_request: Request, exc: KavachHTTPError) -> JSONResponse:
         error = {"code": exc.code} | ({"message": exc.message} if exc.message else {})
         return JSONResponse({"success": False, "error": error}, status_code=exc.status_code)
 
@@ -108,32 +119,32 @@ def create_app(*, lifespan: Callable[[FastAPI], contextlib.AbstractAsyncContextM
 
     @app.post("/v2/orders")
     async def place_order(request: Request) -> JSONResponse:
-        return _respond(await _service(request).place_order(_principal(request), await _json_body(request)))
+        return _respond(await _service(request).place_order(_principal(request), await json_body(request)))
 
     @app.put("/v2/orders")
     async def edit_order(request: Request) -> JSONResponse:
-        return _respond(await _service(request).edit_order(_principal(request), await _json_body(request)))
+        return _respond(await _service(request).edit_order(_principal(request), await json_body(request)))
 
     @app.delete("/v2/orders")
     async def cancel_order(request: Request) -> JSONResponse:
-        return _respond(await _service(request).cancel_order(_principal(request), await _json_body(request)))
+        return _respond(await _service(request).cancel_order(_principal(request), await json_body(request)))
 
     @app.delete("/v2/orders/all")
     async def cancel_all(request: Request) -> JSONResponse:
-        return _respond(await _service(request).cancel_all(_principal(request), await _json_body(request)))
+        return _respond(await _service(request).cancel_all(_principal(request), await json_body(request)))
 
     @app.post("/v2/orders/batch")
     async def batch_orders(request: Request) -> JSONResponse:
-        return _respond(await _service(request).batch_orders(_principal(request), await _json_body(request)))
+        return _respond(await _service(request).batch_orders(_principal(request), await json_body(request)))
 
     @app.post("/v2/products/{product_id}/orders/leverage")
     async def set_leverage(product_id: int, request: Request) -> JSONResponse:
         service = _service(request)
-        return _respond(await service.set_leverage(_principal(request), product_id, await _json_body(request)))
+        return _respond(await service.set_leverage(_principal(request), product_id, await json_body(request)))
 
     @app.post("/v2/positions/close_all")
     async def close_all(request: Request) -> JSONResponse:
-        return _respond(await _service(request).close_all(_principal(request), await _json_body(request)))
+        return _respond(await _service(request).close_all(_principal(request), await json_body(request)))
 
     # ---------------------------------------------------------------- Delta-compatible reads (pass-through)
 
@@ -177,28 +188,28 @@ def create_app(*, lifespan: Callable[[FastAPI], contextlib.AbstractAsyncContextM
 
     @app.get("/kavach/metrics")
     async def metrics(request: Request) -> dict[str, Any]:
-        _require_admin(request)
+        require_admin(request)
         return _service(request).metrics.summary()
 
     @app.get("/kavach/keys")
     async def keys(request: Request) -> list[dict[str, Any]]:
-        _require_admin(request)
+        require_admin(request)
         return _service(request).keys()
 
     @app.get("/kavach/decisions")
     async def decisions(request: Request, limit: int = 100) -> list[dict[str, Any]]:
-        _require_admin(request)
+        require_admin(request)
         return [e.data for e in _service(request).bus.recent("decision", limit=max(1, min(limit, 1000)))]
 
     @app.get("/kavach/approvals")
     async def approvals(request: Request) -> list[dict[str, Any]]:
-        _require_admin(request)
+        require_admin(request)
         return [a.as_dict() for a in _service(request).approvals.pending()]
 
     @app.post("/kavach/approvals/{approval_id}")
     async def decide_approval(approval_id: str, request: Request) -> JSONResponse:
-        _require_admin(request)
-        body = await _json_body(request)
+        require_admin(request)
+        body = await json_body(request)
         result = await _service(request).decide_approval(
             approval_id, code=str(body.get("code") or ""), approve=body.get("approve", True) is not False
         )
@@ -206,7 +217,7 @@ def create_app(*, lifespan: Callable[[FastAPI], contextlib.AbstractAsyncContextM
 
     @app.get("/kavach/events")
     async def events(request: Request) -> StreamingResponse:
-        _require_admin(request)
+        require_admin(request)
         stream = sse_lines(_service(request).bus, is_disconnected=request.is_disconnected)
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         return StreamingResponse(stream, media_type="text/event-stream", headers=headers)
