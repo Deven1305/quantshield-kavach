@@ -1,8 +1,8 @@
 # Delta Exchange India API: verified notes for KAVACH
 
 Researched from docs.delta.exchange, the delta-exchange-mcp README and Delta's help centre between 24 Nov and 12 Dec 2026,
-then re-checked line by line against the live docs and the MCP server source on 13 Dec 2026. Every item that was marked
-"(verify)" is now confirmed or corrected; the evidence, with URLs, is in `docs/RESEARCH_LOG.md`.
+then re-checked line by line against the live docs and the MCP server source on 13 Dec 2026. Every item that was flagged
+for verification is now confirmed or corrected; the evidence, with URLs, is in `docs/RESEARCH_LOG.md`.
 Treat every line as "true when checked". If the docs disagree with this file, the docs win: fix this file in the same commit.
 
 Primary sources
