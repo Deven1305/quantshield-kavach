@@ -103,3 +103,12 @@ Status: **confirmed** = matches our notes; **corrected** = our notes were wrong 
 | T4 | pydantic-settings: `extra` defaults to forbid, `env_ignore_empty` treats empty values as unset, `_env_file=None` skips the .env file, and real environment variables win over the file. | new | https://docs.pydantic.dev/latest/concepts/pydantic_settings/ |
 | T5 | duckdb 2.0 removed `fetchone()` from relations (a relation keeps no result between calls); `duckdb.sql(...)` results are read with `fetchall()` or `limit(1).fetchall()`. Observed with duckdb 2.0.1 on Windows. | new | https://pypi.org/project/duckdb/2.0.1/, `tests/test_dependencies.py` |
 | T6 | With `-m "not testnet and not replay"` in pytest `addopts`, a `-m testnet` on the command line wins (the last `-m` is used), so `uv run pytest -m testnet` selects only testnet tests. Observed with pytest 9.2.0. | new | https://docs.pytest.org/en/stable/reference/reference.html#confval-addopts |
+
+## Dashboard tooling
+
+| # | Fact | Status | Source |
+|---|---|---|---|
+| D1 | On 14 Dec 2026 the latest npm releases are react and react-dom 19.3.1, recharts 3.11.3, vite 8.4.2, @vitejs/plugin-react 6.3.1, typescript 7.0.2, tailwindcss and @tailwindcss/vite 4.3.5, @types/react 19.3.3 and @types/react-dom 19.3.0 (`npm view <package> version`). | new | https://www.npmjs.com/package/vite, https://www.npmjs.com/package/recharts, https://www.npmjs.com/package/react |
+| D2 | Vite 8.4.2 needs Node `^20.19.0 \|\| >=22.12.0` (its `engines` field); our laptops run Node 20.20.2. Vite 8 warns that `__dirname` in `vite.config.ts` is unsupported by its native config loader and suggests `import.meta.dirname`, which works on Node 20.20.2 (observed). | new | https://www.npmjs.com/package/vite, observed with vite 8.4.2 |
+| D3 | `.env` values are not in `process.env` while `vite.config` runs; the config loads them with `loadEnv(mode, dir, prefixes)`, and only `VITE_`-prefixed variables reach client code through `import.meta.env`. A `KAVACH_` value used in `server.proxy` headers therefore stays on the server (the built bundle has no `kavach-admin` string, observed). | confirmed | https://vite.dev/config/#using-environment-variables-in-config, https://vite.dev/guide/env-and-mode#env-variables |
+| D4 | actions/setup-node v7.2.0 (2 Dec 2026) is current, commit 8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce; it accepts `node-version`, `cache: npm` and `cache-dependency-path`. | new | https://github.com/actions/setup-node/releases, https://github.com/actions/setup-node/blob/v7.2.0/action.yml |

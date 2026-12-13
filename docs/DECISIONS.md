@@ -155,3 +155,20 @@ Facts behind these decisions, with sources, are in `docs/RESEARCH_LOG.md`.
   off the loop cut the loop time per tick from about 6 ms to about 1.2 ms for four keys.
 - **Alternatives:** a separate watcher process (needs a channel for state and for the ladder's mode changes).
 
+## 2026-12-14 The dashboard: Vite, React, TypeScript, Tailwind and Recharts behind the dev server's proxy
+- **Decision:** `dashboard/` is a Vite app in React and TypeScript with Tailwind and Recharts, pinned exactly in
+  `dashboard/package.json` and locked by `package-lock.json`. It reads the server's event stream and REST routes through
+  the Vite dev server's proxy, which adds the admin token on the server side (read from the repository's `.env` with
+  `loadEnv`), so the token is never in the page or the bundle. CI type-checks and builds it on Node 20.20.2.
+- **Why:** the stack the build guide names; one command serves it on the demo laptop; the charts the panels need (lines,
+  bands, reference lines and markers) come with Recharts; a token in the browser could be read by anyone at the venue.
+- **Dependencies (one line each):**
+  - react and react-dom 19.3.1: the UI.
+  - recharts 3.11.3: the scenario, net delta, forecast band and p-value charts.
+  - vite 8.4.2 and @vitejs/plugin-react 6.3.1: the dev server with its proxy, and the production build.
+  - typescript 7.0.2: type-checks the app (`npm run typecheck`, part of `npm run build`).
+  - tailwindcss and @tailwindcss/vite 4.3.5: layout utilities.
+  - @types/react 19.3.3 and @types/react-dom 19.3.0: React's types for TypeScript.
+  - actions/setup-node v7.2.0 in CI, pinned by commit like the other actions.
+- **Alternatives:** a page served by FastAPI in plain JavaScript (no chart library); Plotly (heavier, harder to theme);
+  a `VITE_` variable for the token (Vite puts those in the client bundle).
