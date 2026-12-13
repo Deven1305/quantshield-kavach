@@ -47,7 +47,9 @@ print(json.dumps(sorted(set(sys.modules) - before)))
 
 
 def test_order_path_imports_only_approved_packages():
-    output = subprocess.run([sys.executable, "-c", PROBE], capture_output=True, text=True, check=True).stdout
+    # Trusted input: our own interpreter running the constant PROBE script above.
+    probe = [sys.executable, "-c", PROBE]
+    output = subprocess.run(probe, capture_output=True, text=True, check=True).stdout  # noqa: S603
     modules = json.loads(output)
     top_level = {name.split(".")[0] for name in modules}
     unapproved = top_level - set(sys.stdlib_module_names) - APPROVED
