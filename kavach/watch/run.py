@@ -131,9 +131,10 @@ class Watcher:
         return self._detectors[key]
 
     def _toto_for(self, key: str, now: float) -> Forecast | None:
-        if self._toto is None:
+        toto = self._toto  # read once: the event loop may replace it while this runs in the worker thread
+        if toto is None:
             return None
-        issued, keys, forecast = self._toto
+        issued, keys, forecast = toto
         if key not in keys:
             return None
         step = round((now - issued) / self.config.sample_seconds) - 1
