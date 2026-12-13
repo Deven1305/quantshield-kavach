@@ -28,6 +28,9 @@ from kavach.actions.heartbeat import HeartbeatKeeper
 from kavach.actions.log import ActionLog
 from kavach.actions.runner import LadderRunner, build_ladder
 from kavach.actions.throttle import ThrottleBook
+from kavach.alerts.api import create_alerts_router
+from kavach.alerts.dispatcher import AlertDispatcher
+from kavach.alerts.telegram import ConsoleNotifier, TelegramNotifier
 from kavach.config import REPO_ROOT, Settings, get_settings
 from kavach.delta.rest import DeltaRest
 from kavach.delta.ws import DeltaWS
@@ -200,6 +203,36 @@ async def observe_herd(radar: HerdRadar, *, speed: float = 1.0) -> None:
         await asyncio.sleep(radar.every / speed)
 
 
+ALERT_NAMES = {RIYA_ID: "Riya"}
+
+
+def build_notifier(settings: Settings) -> ConsoleNotifier | TelegramNotifier:
+    """Telegram when a bot token and chat are set in .env; the console otherwise."""
+    if settings.telegram_bot_token is not None and settings.telegram_chat_id:
+        return TelegramNotifier(settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id)
+    return ConsoleNotifier()
+
+
+def telegram_tasks(
+    notifier: ConsoleNotifier | TelegramNotifier, service: GatewayService, ladder: LadderRunner
+) -> list[asyncio.Task[None]]:
+    """The chat's buttons: resume needs the owner's TOTP code, typed in the chat; report shows the key's state."""
+    if not isinstance(notifier, TelegramNotifier):
+        return []
+
+    async def resume(key: str, code: str) -> bool:
+        if not service.verify_owner_code(code):
+            return False
+        ladder.resume(key)
+        return True
+
+    def report(key: str) -> str:
+        snap = service.state.snapshot(key)
+        return f"{key}: {ladder.ladder.mode(key)}, day P&L Rs {snap.day_pnl_inr:,}, net delta {snap.net_delta_btc} BTC"
+
+    return [asyncio.create_task(notifier.poll(resume=resume, report=report))]
+
+
 async def load_forecaster(watcher: Watcher, kind: str) -> None:
     """Toto takes seconds to load: it loads off the event loop while the watch runs on the EWMA."""
     watcher.set_forecaster(await asyncio.to_thread(build_forecaster, kind))
@@ -281,6 +314,9 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             herd = herd_hook(radar, service.bus.publish)
             ladder = LadderRunner(build_ladder(service), engine, service, clock=clock, on_trip=herd)
             app.state.herd = radar
+            notifier = build_notifier(resolved)
+            alerts = AlertDispatcher(service, notifier, lang=resolved.alert_lang, names=ALERT_NAMES, clock=clock)
+            app.state.alerts = alerts
             app.state.scenarios = ScenarioRunner(service.bus, asyncio.get_running_loop())
             replay_tasks: list[asyncio.Task[None]] = []
             if isinstance(service.venue, ReplayVenue):
@@ -303,6 +339,8 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
                 asyncio.create_task(load_forecaster(watcher, resolved.forecaster)),
                 asyncio.create_task(ladder.run(speed=speed)),
                 asyncio.create_task(observe_herd(radar, speed=speed)),
+                asyncio.create_task(alerts.run()),
+                *telegram_tasks(notifier, service, ladder),
                 *replay_tasks,
                 *([asyncio.create_task(keeper.run())] if keeper is not None else []),
                 *start_testnet_feed(resolved, service),
@@ -323,7 +361,13 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
 def create_server_app(settings: Settings | None = None, *, db: str | Path | None = None) -> FastAPI:
     return create_app(
         lifespan=make_lifespan(settings, db=db),
-        routers=[create_lane_router(), create_watch_router(), create_actions_router(), create_scenario_router()],
+        routers=[
+            create_lane_router(),
+            create_watch_router(),
+            create_actions_router(),
+            create_scenario_router(),
+            create_alerts_router(),
+        ],
     )
 
 
