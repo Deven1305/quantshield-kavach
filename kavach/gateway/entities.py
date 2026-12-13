@@ -16,7 +16,7 @@ from types import MappingProxyType
 from typing import Any, Literal
 
 import cedarpy
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from kavach.delta.models import Product
 from kavach.gateway.reasons import LANE_MODES
@@ -48,6 +48,12 @@ class Lane(BaseModel):
     max_net_delta_milli: int = Field(ge=0)
     day_loss_cap_inr: int = Field(ge=0)
     active_hours_ist: tuple[int, ...] = ()  # empty means any hour; Python turns this into in_lane_hours
+
+    @field_validator("allowed_underlyings", "allowed_kinds", "allowed_order_types", "active_hours_ist", mode="after")
+    @classmethod
+    def _as_sorted_set(cls, value: tuple[Any, ...]) -> tuple[Any, ...]:
+        """These are sets: store them sorted and de-duplicated so equal lanes always compare (and diff) as equal."""
+        return tuple(sorted(set(value)))
 
     def cedar_record(self) -> dict[str, Any]:
         return {
