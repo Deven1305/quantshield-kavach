@@ -5,7 +5,7 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 | Phase | Owner | Status |
 |---|---|---|
 | 0 Bootstrap and research | everyone | done (tag `p0-bootstrap`) |
-| 1 Delta client | Shubham | not started |
+| 1 Delta client | Shubham | done (tag `p1-delta-client`); live testnet smoke still to run |
 | 2 Gateway proxy and Cedar gate | Deven | not started |
 | 3 Risk state cache | Deven | not started |
 | 4 Lane learning, compiler, owner approval | Akshat | not started |
@@ -28,6 +28,16 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
   environment check, CI on every push and pull request (merged through PR #1).
 - Acceptance: `uv sync`, `uv run pytest -q` (74 passed) and ruff are green locally and in CI. `check_env` runs; it
   reports "ready" once the Delta keys, Telegram and TOTP values are filled into `.env` by hand.
+
+## Phase 1: Delta client (done)
+
+- `kavach/delta/`: testnet-only signer, weight-based rate limiter (429 aware), async REST client with typed errors and
+  duplicate-safe order retries, WebSocket client (key-auth, heartbeat, 35 s watchdog, reconnect and resubscribe),
+  exact Decimal models with safe rounding (merged through PR #2).
+- 84 unit tests; signatures checked against digests computed independently with openssl.
+- Live check (needs a testnet Trading key in `.env` and a whitelisted Indian IP):
+  `uv run python -m kavach.tools.delta_smoke` places one post-only 1-contract buy 30% below mark, reads it back over
+  REST and the `orders` channel, cancels it and prints the latencies. Record the latencies here after the first run.
 
 ## How to run
 
