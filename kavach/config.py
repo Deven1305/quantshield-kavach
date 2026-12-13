@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -101,6 +101,10 @@ class Settings(BaseSettings):
     inr_per_usd: float = 85.0
     replay_speed: int = 60
     forecaster: Literal["toto", "ewma"] = "toto"
+    # Drift watch: the owner's false-alarm budget per key per tick (one tick a second: 0.001 is about 3.6 nudges an
+    # hour on normal flow) and the detector that turns forecast errors into p-values.
+    kavach_watch_alpha: float = Field(default=0.001, gt=0, lt=0.5)
+    kavach_watch_method: Literal["w1acas", "aci"] = "w1acas"
 
     @field_validator("delta_env")
     @classmethod
