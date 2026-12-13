@@ -2,8 +2,9 @@
 
 - Delta-compatible routes (``/v2/...``) for bots: a bot switches to KAVACH by changing one base URL and sending its
   local token in the ``kavach-key`` header. Allowed actions return Delta's response unchanged.
-- KAVACH routes (``/kavach/...``) for the dashboard: SSE events, metrics, keys, decisions and approvals. Anything that
-  changes state needs the ``kavach-admin`` header matching KAVACH_ADMIN_TOKEN.
+- KAVACH routes (``/kavach/...``) for the dashboard: SSE events, metrics, keys, decisions and approvals. Every one
+  except ``/kavach/health`` needs the ``kavach-admin`` header matching KAVACH_ADMIN_TOKEN (the dashboard's dev-server
+  proxy adds it server-side, so the token never reaches the browser); without a configured token they are disabled.
 
 The service lives on ``app.state.gateway`` and the admin token on ``app.state.admin_token``; the composition root
 (``kavach.server``) or a test sets them.
@@ -176,18 +177,22 @@ def create_app(*, lifespan: Callable[[FastAPI], contextlib.AbstractAsyncContextM
 
     @app.get("/kavach/metrics")
     async def metrics(request: Request) -> dict[str, Any]:
+        _require_admin(request)
         return _service(request).metrics.summary()
 
     @app.get("/kavach/keys")
     async def keys(request: Request) -> list[dict[str, Any]]:
+        _require_admin(request)
         return _service(request).keys()
 
     @app.get("/kavach/decisions")
     async def decisions(request: Request, limit: int = 100) -> list[dict[str, Any]]:
+        _require_admin(request)
         return [e.data for e in _service(request).bus.recent("decision", limit=max(1, min(limit, 1000)))]
 
     @app.get("/kavach/approvals")
     async def approvals(request: Request) -> list[dict[str, Any]]:
+        _require_admin(request)
         return [a.as_dict() for a in _service(request).approvals.pending()]
 
     @app.post("/kavach/approvals/{approval_id}")
@@ -201,6 +206,7 @@ def create_app(*, lifespan: Callable[[FastAPI], contextlib.AbstractAsyncContextM
 
     @app.get("/kavach/events")
     async def events(request: Request) -> StreamingResponse:
+        _require_admin(request)
         stream = sse_lines(_service(request).bus, is_disconnected=request.is_disconnected)
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         return StreamingResponse(stream, media_type="text/event-stream", headers=headers)
