@@ -79,7 +79,9 @@ class S3Result:
     subscribers: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
-async def run_s3(*, publish_bus: EventBus | None = None) -> S3Result:
+async def run_s3(*, publish_bus: EventBus | None = None, metrics: GatewayMetrics | None = None) -> S3Result:
+    """``publish_bus`` and ``metrics`` are the server's when the dashboard runs it, so the copy engine's checks are
+    counted with every other decision KAVACH made."""
     clock = SimClock(START)
     products = default_catalog()
     mandate = learn_mandate(STRATEGY_ID, creator_history())
@@ -88,7 +90,7 @@ async def run_s3(*, publish_bus: EventBus | None = None) -> S3Result:
     gateway = GatewayService(
         store=store, engine=DecisionEngine(), state=StateCache(clock=clock, product_lookup=store.product),
         venue=DryRunVenue(products, marks=MARKS), bus=publish_bus or EventBus(clock=clock), decision_log=DecisionLog(),
-        metrics=GatewayMetrics(), approvals=ApprovalBook(), tokens={}, totp_secret=secret, clock=clock,
+        metrics=metrics or GatewayMetrics(), approvals=ApprovalBook(), tokens={}, totp_secret=secret, clock=clock,
     )  # fmt: skip
     subscribers = [
         Subscriber("subscriber-1", 1_000),

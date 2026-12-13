@@ -3,6 +3,7 @@ with its own replay clock, not the live stack), publishing ``scenario`` events o
 ``speed`` times real time from ``pace_from`` so the audience can follow the crash.
 
     POST /kavach/scenarios/s1   {"speed": 60, "pace_from": "20:40"}   start (409 while one runs)
+    POST /kavach/scenarios/s1/stop                                     end the running replay where it is
     GET  /kavach/scenarios/s1                                         status, and the report when done
     POST /kavach/scenarios/s2   the scripted agent, as the agent's key, through this server's own gate
     POST /kavach/scenarios/s3   the Marketplace scenario, publishing its mandate events here
@@ -30,6 +31,10 @@ from kavach.sims.scenarios.s3_marketplace import run_s3
 from kavach.venue.replay_market import utc
 
 
+class ScenarioStopped(Exception):
+    """Raised inside the replay when the presenter presses stop; the run ends at that replay minute."""
+
+
 class ScenarioRunner:
     def __init__(
         self,
@@ -43,12 +48,14 @@ class ScenarioRunner:
         self._alert_lang = alert_lang
         self._bus, self._loop = bus, loop
         self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
         self.state: dict[str, Any] = {
             "running": False,
             "started_at": None,
             "replay_time": None,
             "report": None,
             "error": None,
+            "stopped": False,
         }
 
     @property
@@ -69,10 +76,21 @@ class ScenarioRunner:
         if self.running:
             raise RuntimeError("a scenario is already running")
         config = config or S1Config()
-        self.state = {"running": True, "started_at": time.time(), "replay_time": None, "report": None, "error": None}
+        self.state = {
+            "running": True,
+            "started_at": time.time(),
+            "replay_time": None,
+            "report": None,
+            "error": None,
+            "stopped": False,
+        }
+        self._stop.clear()
+        self._publish("scenario", {"scenario": "s1_crash", "kind": "start", "speed": speed})
 
         async def paced(t: float) -> None:
             self.state["replay_time"] = t
+            if self._stop.is_set():
+                raise ScenarioStopped
             if pace is not None:
                 await pace(t)
             elif speed > 0 and t >= pace_from:
@@ -85,6 +103,9 @@ class ScenarioRunner:
                 )
                 result = asyncio.run(run)
                 self.state["report"] = report(result)
+            except ScenarioStopped:
+                self.state["stopped"] = True
+                self._publish("scenario", {"scenario": "s1_crash", "kind": "stopped", "at": self.state["replay_time"]})
             except Exception as exc:  # the dashboard shows it; the server keeps running
                 self.state["error"] = f"{type(exc).__name__}: {exc}"
             finally:
@@ -92,6 +113,13 @@ class ScenarioRunner:
 
         self._thread = threading.Thread(target=run, name="scenario-s1", daemon=True)
         self._thread.start()
+
+    def stop(self) -> bool:
+        """Ask the running replay to end at its next sample; False when nothing runs."""
+        if not self.running:
+            return False
+        self._stop.set()
+        return True
 
     def join(self, timeout: float | None = None) -> None:
         if self._thread is not None:
@@ -130,6 +158,12 @@ def create_scenario_router() -> APIRouter:
             raise KavachHTTPError(409, "SCENARIO_RUNNING", str(exc)) from exc
         return {"started": True, "speed": speed}
 
+    @router.post("/s1/stop", status_code=202)
+    async def stop_s1(request: Request) -> dict[str, Any]:
+        if not _runner(request).stop():
+            raise KavachHTTPError(409, "SCENARIO_NOT_RUNNING", "scenario 1 is not running")
+        return {"stopping": True}
+
     @router.get("/s1")
     async def status(request: Request) -> dict[str, Any]:
         return dict(_runner(request).state)
@@ -163,7 +197,7 @@ def create_scenario_router() -> APIRouter:
 
         async def run() -> None:
             bus.publish("scenario", {"scenario": "s3_marketplace", "kind": "start"})
-            result = await run_s3(publish_bus=bus)
+            result = await run_s3(publish_bus=bus, metrics=request.app.state.gateway.metrics)
             summary = {"mandate": result.mandate, "breach": result.breach, "subscribers": result.subscribers}
             bus.publish(
                 "scenario", {"scenario": "s3_marketplace", "kind": "result", "report": report_s3(result), **summary}
