@@ -39,6 +39,7 @@ from kavach.gateway.decision_log import DecisionLog
 from kavach.gateway.entities import EntityStore
 from kavach.gateway.metrics import GatewayMetrics
 from kavach.gateway.service import GatewayService
+from kavach.herd.patterns import HerdRadar, herd_hook
 from kavach.lanes.api import create_lane_router
 from kavach.lanes.service import LaneService, bootstrap_lanes
 from kavach.lanes.sources import SHADOW_WEEKS
@@ -192,6 +193,13 @@ def build_heartbeat(service: GatewayService, watcher: Watcher) -> HeartbeatKeepe
     return HeartbeatKeeper(venue.rest, healthy=watcher.healthy)
 
 
+async def observe_herd(radar: HerdRadar, *, speed: float = 1.0) -> None:
+    """The herd radar samples every key's book every ``radar.every`` seconds (replayed seconds on the replay)."""
+    while True:
+        radar.observe()
+        await asyncio.sleep(radar.every / speed)
+
+
 async def load_forecaster(watcher: Watcher, kind: str) -> None:
     """Toto takes seconds to load: it loads off the event loop while the watch runs on the EWMA."""
     watcher.set_forecaster(await asyncio.to_thread(build_forecaster, kind))
@@ -269,7 +277,10 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             stack.callback(action_log.close)
             flattener = Flattener(service, clock=clock)
             engine = ActionEngine(service, throttles=throttles, flattener=flattener, action_log=action_log, clock=clock)
-            ladder = LadderRunner(build_ladder(service), engine, service, clock=clock)
+            radar = HerdRadar(service.state, service.store.principal, clock=clock)
+            herd = herd_hook(radar, service.bus.publish)
+            ladder = LadderRunner(build_ladder(service), engine, service, clock=clock, on_trip=herd)
+            app.state.herd = radar
             app.state.scenarios = ScenarioRunner(service.bus, asyncio.get_running_loop())
             replay_tasks: list[asyncio.Task[None]] = []
             if isinstance(service.venue, ReplayVenue):
@@ -291,6 +302,7 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
                 asyncio.create_task(watcher.run(speed=speed)),
                 asyncio.create_task(load_forecaster(watcher, resolved.forecaster)),
                 asyncio.create_task(ladder.run(speed=speed)),
+                asyncio.create_task(observe_herd(radar, speed=speed)),
                 *replay_tasks,
                 *([asyncio.create_task(keeper.run())] if keeper is not None else []),
                 *start_testnet_feed(resolved, service),
