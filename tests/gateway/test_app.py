@@ -85,7 +85,7 @@ async def test_close_all_is_held_and_approval_needs_admin_and_totp(client):
     held = await client.post("/v2/positions/close_all", json={"user_id": 1}, headers=RIYA)
     assert held.status_code == 202
     approval_id = held.json()["approval_id"]
-    assert [a["id"] for a in (await client.get("/kavach/approvals")).json()] == [approval_id]
+    assert [a["id"] for a in (await client.get("/kavach/approvals", headers=ADMIN)).json()] == [approval_id]
     code = pyotp.TOTP(TOTP_SECRET).now()
     assert (await client.post(f"/kavach/approvals/{approval_id}", json={"code": code})).status_code == 401
     approved = await client.post(f"/kavach/approvals/{approval_id}", json={"code": code}, headers=ADMIN)
@@ -108,11 +108,27 @@ async def test_reads_pass_through_for_known_principals(client):
 async def test_metrics_keys_and_decisions(client):
     await client.post("/v2/orders", json=SHORT_PUT, headers=RIYA)
     await client.post("/v2/orders", json={**SHORT_PUT, "size": 300}, headers=RIYA)
-    metrics = (await client.get("/kavach/metrics")).json()
+    metrics = (await client.get("/kavach/metrics", headers=ADMIN)).json()
     assert metrics["outcomes"] == {"allowed": 1, "denied": 1}
     assert metrics["cedar_us"]["n"] == 2
-    assert {k["id"] for k in (await client.get("/kavach/keys")).json()} >= {RIYA_ID}
-    assert [d["decision"] for d in (await client.get("/kavach/decisions")).json()] == ["allow", "deny"]
+    assert {k["id"] for k in (await client.get("/kavach/keys", headers=ADMIN)).json()} >= {RIYA_ID}
+    decisions = (await client.get("/kavach/decisions", headers=ADMIN)).json()
+    assert [d["decision"] for d in decisions] == ["allow", "deny"]
+
+
+@pytest.mark.parametrize(
+    "path", ["/kavach/metrics", "/kavach/keys", "/kavach/decisions", "/kavach/approvals", "/kavach/events"]
+)
+async def test_dashboard_reads_need_the_admin_token(client, path):
+    assert (await client.get(path)).status_code == 401
+    assert (await client.get("/kavach/health")).status_code == 200
+
+
+async def test_mismatched_product_fields_are_refused(client):
+    sneaky = {**SHORT_PUT, "product_id": 52001}  # PEPEUSD id with an in-lane put symbol
+    assert (await client.post("/v2/orders", json=sneaky, headers=RIYA)).status_code == 400
+    batch = {"product_symbol": PUT, "orders": [{"size": 1, "side": "sell", "product_symbol": "PEPEUSD"}]}
+    assert (await client.post("/v2/orders/batch", json=batch, headers=RIYA)).status_code == 400
 
 
 async def _never_disconnected() -> bool:

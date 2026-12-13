@@ -131,12 +131,15 @@ class GatewayService:
         return None
 
     def product_for(self, body: Mapping[str, Any]) -> Product | None:
-        symbol = body.get("product_symbol")
-        if symbol:
-            return self.store.product(str(symbol))
-        if body.get("product_id") is not None:
-            return self.store.product_by_id(whole_number(body, "product_id"))
-        return None
+        """The product an action targets. If both product_symbol and product_id are sent they must agree: otherwise
+        KAVACH would check one product while Delta might trade the other."""
+        by_symbol = self.store.product(str(body["product_symbol"])) if body.get("product_symbol") else None
+        by_id = (
+            self.store.product_by_id(whole_number(body, "product_id")) if body.get("product_id") is not None else None
+        )
+        if body.get("product_symbol") and body.get("product_id") is not None and by_symbol != by_id:
+            raise BadRequest("product_symbol and product_id name different products")
+        return by_symbol or by_id
 
     def build_context(
         self,
@@ -393,7 +396,11 @@ class GatewayService:
         snapshot = self.state.snapshot(principal_id)
         checked: list[tuple[Decision, OrderContext, Mapping[str, Any]]] = []
         for index, raw in enumerate(orders):
-            order = {**raw, "product_symbol": product.symbol} if isinstance(raw, Mapping) else {}
+            if not isinstance(raw, Mapping):
+                raise BadRequest(f"order {index} must be a JSON object")
+            if (raw.get("product_symbol") or raw.get("product_id") is not None) and self.product_for(raw) != product:
+                raise BadRequest(f"order {index} names a different product than the batch")
+            order = {**raw, "product_symbol": product.symbol}
             decision, ctx = self._decide(
                 principal,
                 "PlaceOrder",
