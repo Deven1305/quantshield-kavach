@@ -107,6 +107,16 @@ Facts behind these decisions, with sources, are in `docs/RESEARCH_LOG.md`.
   A lane that would make a policy error (Cedar skips an erroring policy) is never published.
 - **Alternatives:** starting with no lane (every order, including risk-reducing ones, would be refused until approval).
 
+## 2026-12-13 Toto 2 runs in its own process, with its own lock
+- **Decision:** the optional Toto 2 forecaster is a separate uv project, `forecast_worker/` (toto-models 1.0.0, torch
+  2.15.0 from the PyTorch CPU index, 67 locked packages). The watcher starts it as a subprocess that answers JSON lines;
+  the main environment never installs torch. `uv sync --project forecast_worker` installs it once.
+- **Why:** toto-2 requires gluonts, which pins pandas below 3, and the main environment uses pandas 3.1.2. A separate
+  process also keeps model inference (37 to 160 ms a batch on this laptop) away from the server's event loop, and a
+  crashed or slow model only makes the watch fall back to the EWMA.
+- **Alternatives:** pandas 2 everywhere (a step back for the main stack, for an optional model); torch inside the
+  server (a large install, and inference competing with the order path for the interpreter).
+
 ## 2026-12-13 matplotlib, for the calibration plot only
 - **Decision:** matplotlib 3.11.2 is a development dependency, used by `kavach/tools/calibration.py` to draw
   `docs/calibration.png`.
