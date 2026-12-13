@@ -40,6 +40,7 @@ OPTIONAL_VARIABLES = (
     "public_data_base_url",
     "kavach_venue",
     "kavach_db_path",
+    "kavach_stale_after_seconds",
     "alert_lang",
     "inr_per_usd",
     "replay_speed",

@@ -16,11 +16,13 @@ import logging
 from collections.abc import AsyncIterator
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 
 from kavach.config import REPO_ROOT, Settings, get_settings
 from kavach.delta.rest import DeltaRest
+from kavach.delta.ws import DeltaWS
 from kavach.gateway.app import create_app
 from kavach.gateway.approvals import ApprovalBook
 from kavach.gateway.bus import EventBus
@@ -30,13 +32,16 @@ from kavach.gateway.entities import EntityStore
 from kavach.gateway.metrics import GatewayMetrics
 from kavach.gateway.service import GatewayService
 from kavach.sims.catalog import default_catalog
-from kavach.sims.principals import DEMO_PRINCIPALS
+from kavach.sims.principals import DEMO_PRINCIPALS, RIYA_ID
 from kavach.state.cache import StateCache
+from kavach.state.feed import DeltaStateFeed, market_symbols
 from kavach.venue.base import Venue
 from kavach.venue.delta_testnet import DeltaTestnetVenue
 from kavach.venue.dryrun import DryRunVenue
 
 log = logging.getLogger("kavach.server")
+
+STATE_PUBLISH_SECONDS = 1.0
 
 DRYRUN_MARKS = {
     "BTCUSD": Decimal("90000"),
@@ -80,10 +85,11 @@ async def build_service(
 ) -> GatewayService:
     venue = venue or choose_venue(settings)
     products = await venue.load_products()
+    store = EntityStore(DEMO_PRINCIPALS, products)
     return GatewayService(
-        store=EntityStore(DEMO_PRINCIPALS, products),
+        store=store,
         engine=DecisionEngine(),
-        state=StateCache(),
+        state=build_state(settings, store, venue),
         venue=venue,
         bus=EventBus(),
         decision_log=DecisionLog(db if db is not None else db_path(settings)),
@@ -94,6 +100,55 @@ async def build_service(
     )
 
 
+def build_state(settings: Settings, store: EntityStore, venue: Venue) -> StateCache:
+    """A live venue must keep the state fresh; the offline dry run has no feed, so staleness does not apply."""
+    return StateCache(
+        product_lookup=store.product,
+        inr_per_usd=Decimal(str(settings.inr_per_usd)),
+        stale_after=settings.kavach_stale_after_seconds,
+        require_feed=isinstance(venue, DeltaTestnetVenue),
+    )
+
+
+def state_event(service: GatewayService) -> dict[str, Any]:
+    """One event for all principals (not one each), so a 50-key fleet does not flood the dashboard's history."""
+    return {"principals": [service.state.snapshot(p).summary() for p in service.store.snapshot().principals]}
+
+
+async def publish_state(service: GatewayService, interval: float = STATE_PUBLISH_SECONDS) -> None:
+    while True:
+        await asyncio.sleep(interval)
+        service.bus.publish("state", state_event(service))
+        service.bus.publish("metrics", service.metrics.summary())
+
+
+def start_testnet_feed(settings: Settings, service: GatewayService) -> list[asyncio.Task[None]]:
+    """Seed positions and open orders from REST, then follow the private and public sockets."""
+    venue = service.venue
+    if not isinstance(venue, DeltaTestnetVenue) or settings.delta_api_key is None or settings.delta_api_secret is None:
+        return []
+    underlyings = sorted({u for p in service.store.snapshot().principals.values() for u in p.lane.allowed_underlyings})
+    marks, tickers = market_symbols(service.store.snapshot().products.values(), underlyings)
+    private = DeltaWS(
+        settings.delta_ws_url,
+        api_key=settings.delta_api_key.get_secret_value(),
+        api_secret=settings.delta_api_secret.get_secret_value(),
+    )
+    private.subscribe("orders", ["all"])
+    private.subscribe("v2/user_trades", ["all"])
+    public = DeltaWS(settings.delta_ws_public_url)
+    public.subscribe("mark_price", marks)
+    public.subscribe("ticker", tickers)
+    feed = DeltaStateFeed(service.state, default_principal=RIYA_ID)
+
+    async def run() -> None:
+        seeded = await feed.seed(venue.rest)
+        log.info("state seeded with %d positions; following %d tickers", seeded, len(tickers))
+        await feed.run(private, public)
+
+    return [asyncio.create_task(run())]
+
+
 def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = None):
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -101,7 +156,11 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
         service = await build_service(resolved, db=db)
         app.state.gateway = service
         app.state.admin_token = resolved.kavach_admin_token.get_secret_value() if resolved.kavach_admin_token else None
-        writer = asyncio.create_task(service.decision_log.run())
+        tasks = [
+            asyncio.create_task(service.decision_log.run()),
+            asyncio.create_task(publish_state(service)),
+            *start_testnet_feed(resolved, service),
+        ]
         log.info(
             "KAVACH ready: venue=%s principals=%d products=%d",
             service.venue.name,
@@ -111,9 +170,11 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
         try:
             yield
         finally:
-            writer.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await writer
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
             service.decision_log.close()
             await service.venue.aclose()
 
