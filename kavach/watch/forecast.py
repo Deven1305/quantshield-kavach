@@ -89,11 +89,11 @@ class EwmaForecaster:
         self.halflife = halflife
         self._weight = 1.0 - 0.5 ** (1.0 / halflife)
         # Older samples weigh under 0.1% after ten half-lives: no need to filter them.
-        self._max_context = max_context or int(10 * halflife) + 1
+        self.max_context = max_context or int(10 * halflife) + 1
 
     def forecast(self, context: np.ndarray, horizon: int) -> Forecast:
         started = time.perf_counter()
-        x = _forward_fill(np.asarray(context, dtype=float)[..., -self._max_context :])
+        x = _forward_fill(np.asarray(context, dtype=float)[..., -self.max_context :])
         mean = _ewma(x, self._weight)
         if x.shape[-1] > 1:
             deviation = np.abs(x[..., 1:] - mean[..., :-1])
@@ -152,6 +152,7 @@ class TotoWorkerForecaster:
         self._proc: Any = None
         self._lines: queue.Queue[str | None] = queue.Queue()
         self._stderr: deque[str] = deque(maxlen=20)
+        self._stderr_pump: threading.Thread | None = None
         self._lock = threading.Lock()
 
     def _default_command(self) -> list[str]:
@@ -173,11 +174,19 @@ class TotoWorkerForecaster:
         except queue.Empty as exc:
             raise ForecasterError(f"no reply from the Toto worker within {timeout:.0f} s") from exc
         if line is None:
-            raise ForecasterError("the Toto worker exited: " + " | ".join(self._stderr)[-500:])
+            raise ForecasterError(f"the Toto worker exited ({self._exit_detail()})")
         try:
             return json.loads(line)
         except ValueError as exc:
             raise ForecasterError(f"unreadable reply from the Toto worker: {line[:200]!r}") from exc
+
+    def _exit_detail(self) -> str:
+        """The exit code and the last lines the worker wrote to stderr (read to the end first: it is a race)."""
+        if self._stderr_pump is not None:
+            self._stderr_pump.join(timeout=2)
+        code = self._proc.poll() if self._proc is not None else None
+        tail = " | ".join(line.strip() for line in self._stderr if line.strip())[-600:]
+        return f"exit code {code}: {tail or 'no output'}"
 
     def start(self) -> dict[str, Any]:
         command = self._command or self._default_command()
@@ -195,9 +204,10 @@ class TotoWorkerForecaster:
         threading.Thread(
             target=self._pump, args=(self._proc.stdout, self._lines.put), kwargs={"end": True}, daemon=True
         ).start()
-        threading.Thread(
+        self._stderr_pump = threading.Thread(
             target=self._pump, args=(self._proc.stderr, self._stderr.append), kwargs={"end": False}, daemon=True
-        ).start()
+        )
+        self._stderr_pump.start()
         try:
             ready = self._read(self._load_timeout)
         except ForecasterError as exc:
