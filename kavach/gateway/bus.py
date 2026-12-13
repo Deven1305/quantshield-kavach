@@ -1,0 +1,69 @@
+"""In-process event bus: decisions, state, ladder moves and alerts, streamed to the dashboard over SSE.
+
+Publishing never blocks the order path: each subscriber has a bounded queue, and a slow subscriber loses its oldest
+events instead of slowing the gate down. A short history lets a dashboard that reconnects catch up.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import time
+from collections import deque
+from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+TOPICS = frozenset(
+    {"decision", "state", "watch", "ladder", "action", "alert", "approval", "herd", "mandate", "scenario", "metrics"}
+)
+
+
+@dataclass(frozen=True)
+class Event:
+    seq: int
+    topic: str
+    ts: float
+    data: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"seq": self.seq, "topic": self.topic, "ts": self.ts, "data": self.data}
+
+
+class EventBus:
+    def __init__(self, *, history: int = 2000, queue_size: int = 2000, clock: Callable[[], float] = time.time) -> None:
+        self._history: deque[Event] = deque(maxlen=history)
+        self._queue_size = queue_size
+        self._subscribers: set[asyncio.Queue[Event]] = set()
+        self._seq = itertools.count(1)
+        self._clock = clock
+
+    def publish(self, topic: str, data: Mapping[str, Any]) -> Event:
+        if topic not in TOPICS:
+            raise ValueError(f"unknown topic {topic}")
+        event = Event(next(self._seq), topic, self._clock(), dict(data))
+        self._history.append(event)
+        for queue in list(self._subscribers):
+            if queue.full():
+                queue.get_nowait()  # drop the oldest event for this slow subscriber
+            queue.put_nowait(event)
+        return event
+
+    def recent(self, topic: str | None = None, limit: int = 200) -> list[Event]:
+        events = [e for e in self._history if topic is None or e.topic == topic]
+        return events[-limit:]
+
+    async def subscribe(self, *, replay: int = 0) -> AsyncIterator[Event]:
+        queue: asyncio.Queue[Event] = asyncio.Queue(maxsize=self._queue_size)
+        for event in list(self._history)[-replay:] if replay else []:
+            queue.put_nowait(event)
+        self._subscribers.add(queue)
+        try:
+            while True:
+                yield await queue.get()
+        finally:
+            self._subscribers.discard(queue)
+
+    @property
+    def subscriber_count(self) -> int:
+        return len(self._subscribers)
