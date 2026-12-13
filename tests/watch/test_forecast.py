@@ -134,3 +134,17 @@ def test_fallback_switches_on_failure_and_on_repeated_slowness():
     chosen = FallbackForecaster(slow, EwmaForecaster(), budget_ms=2000, strikes=3)
     assert [chosen.forecast(context, 1).model for _ in range(4)] == ["toto", "toto", "ewma", "ewma"]
     assert slow.closed and "budget" in chosen.reason
+
+
+def test_one_step_bands_match_the_forecaster_tick_by_tick():
+    from kavach.watch.forecast import one_step_bands
+
+    rng = np.random.default_rng(9)
+    x = rng.normal(size=(2, 3, 120)).cumsum(axis=-1)
+    p10, p50, p90 = one_step_bands(x, halflife=20)
+    model = EwmaForecaster(halflife=20, max_context=1000)  # full history, like the one-pass version
+    for t in (1, 2, 3, 50, 119):
+        f = model.forecast(x[..., :t], horizon=1)
+        assert np.allclose(p50[..., t], f.p50[..., 0]) and np.allclose(p10[..., t], f.p10[..., 0])
+        assert np.allclose(p90[..., t], f.p90[..., 0])
+    assert np.isnan(p50[..., 0]).all()

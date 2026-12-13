@@ -82,6 +82,23 @@ def _ewma(x: np.ndarray, weight: float) -> np.ndarray:
     return smoothed
 
 
+def one_step_bands(series: np.ndarray, halflife: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """For every t, the EWMA band for ``series[..., t]`` made from ``series[..., :t]`` (NaN at t = 0): the formulas of
+    ``EwmaForecaster`` for a whole history in one pass (the calibration tool scores months of ticks with it)."""
+    x = _forward_fill(np.asarray(series, dtype=float))
+    weight = 1.0 - 0.5 ** (1.0 / halflife)
+    mean = _ewma(x, weight)
+    center = np.full(x.shape, np.nan)
+    center[..., 1:] = mean[..., :-1]
+    mad = np.full(x.shape, np.nan)
+    if x.shape[-1] > 1:
+        mad[..., 1] = 0.0
+    if x.shape[-1] > 2:
+        mad[..., 2:] = _ewma(np.abs(x[..., 1:] - mean[..., :-1]), weight)[..., :-1]
+    half_width = Z90 * MAD_TO_SIGMA * mad
+    return center - half_width, center, center + half_width
+
+
 class EwmaForecaster:
     name = "ewma"
 
