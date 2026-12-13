@@ -503,7 +503,7 @@ class GatewayService:
             self.approvals.resolve(approval_id, "rejected")
             self.bus.publish("approval", approval.as_dict())
             return GatewayResult(200, {"success": True, "result": approval.as_dict()})
-        if not verify_totp(self._totp_secret, code):
+        if not self.verify_owner_code(code):
             return GatewayResult(403, {"success": False, "error": {"code": "INVALID_TOTP"}})
         if approval.action != "CloseAllPositions":
             return GatewayResult(400, {"success": False, "error": {"code": "unsupported_approval"}})
