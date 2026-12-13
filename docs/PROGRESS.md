@@ -9,8 +9,8 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 | 2 Gateway proxy and Cedar gate | Deven | done (tag `p2-gateway`); testnet acceptance still to run |
 | 3 Risk state cache | Deven | done (tag `p3-state`); live testnet session still to run |
 | 4 Lane learning, compiler, owner approval | Akshat | done (tag `p4-lanes`) |
-| 5 Drift watch | Akshat | not started |
-| 6 Ladder and actions | Deven | not started |
+| 5 Drift watch | Akshat | done (tag `p5-watch`) |
+| 6 Ladder and actions | Deven | done (tag `p6-actions`); testnet acceptance still to run |
 | 7 Replay venue and scenario 1 | Shubham | not started |
 | 8 Agent scenario | Dhruv | not started |
 | 9 Marketplace mandate | Dhruv | not started |
@@ -81,6 +81,32 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
   `uv run python -m kavach.lanes.cli show --key riya-7f2a` and
   `uv run python -m kavach.lanes.cli approve --key riya-7f2a --version 2 --code <current TOTP>`.
 
+## Phase 5: drift watch (done)
+
+- `kavach/watch/`: per-key telemetry every second (pace, cancel ratio, error rate, mean order size, net delta, P&L
+  slope); forecasts from an EWMA band or Toto 2 (`Datadog/Toto-2.0-4m`, in its own process from `forecast_worker/`,
+  falling back to the EWMA if it is missing, fails or is slow); conformal p-values from a port of IBM's W1-ACAS (or ACI)
+  against the owner's alpha; market stress from mark prices; the watcher runs in the server and publishes `watch`
+  events (PRs #6 and #7).
+- Calibration on the normal fleet (53 modelled keys, 7 days, `docs/calibration.png`): at alpha 0.001 / 0.005 / 0.01 /
+  0.05 the alarm rate is 0.0006 / 0.0028 / 0.0058 / 0.0351 with W1-ACAS and 0.0010 / 0.0048 / 0.0096 / 0.0493 with ACI.
+- Stress on the real October 2025 mark prices: off on 8 and 9 October, on at 20:52 UTC on 10 October (02:22 IST).
+- Crash replay (scenario 1, Phase 7): Riya's p-value falls under alpha at 02:20:39 IST and stress turns on at 02:22:37.
+- Toto on this laptop's CPU: 37 ms for a 4-key batch; the worker takes about 30 s to start (imports), the watch uses
+  the EWMA meanwhile. Install it once with `uv sync --project forecast_worker`; check it with `uv run pytest -m model`.
+
+## Phase 6: ladder and actions (done)
+
+- `kavach/watch/ladder.py` and `kavach/actions/`: L1 to L4 and FROZEN_2FA from watch alarms, gate denials and day loss;
+  the mode goes into the gate first, then side effects (L2 token bucket at the lane pace, L3 and FROZEN_2FA cancel open
+  orders that are not reduce_only, L4 flatten in banded, sliced reduce_only orders through the gate, options first);
+  Delta's heartbeat acknowledged only while the watcher ticks; owner routes (PR #8).
+- Offline acceptance: forced L3 makes a new short put fail with `NOT_RISK_REDUCING` while a reduce_only close passes;
+  L4 closes a position in four banded slices; the heartbeat stops acknowledging when the watcher stops ticking.
+- Testnet acceptance (keys and a whitelisted Indian IP): force L3 and L4 on a 1-contract position with
+  `POST /kavach/keys/{key}/mode` (L4 needs your TOTP), and stop the server with an open post-only order: Delta should
+  cancel it within the 15 s heartbeat TTL.
+
 ## How to run
 
 - Install: `uv sync`
@@ -91,6 +117,9 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 - Test bot against a running server: `uv run python -m kavach.sims.bots.test_bot --base-url http://127.0.0.1:8080`
 - Cedar latency benchmark: `uv run pytest -m bench -s` (on a quiet machine)
 - Lane card without a server: `uv run python -m kavach.lanes.cli learn --key riya-7f2a`
+- Drift watch: `GET /kavach/watch` (status and latest readings), `GET /kavach/watch/{key}/history`; offline stress
+  report: `uv run python -m kavach.watch.run`; calibration: `uv run python -m kavach.tools.calibration --replot`
+- Ladder: `GET /kavach/ladder`, `POST /kavach/keys/{key}/resume` (TOTP), `POST /kavach/keys/{key}/mode`
 - Lanes on the running server (admin token from `.env`): `uv run python -m kavach.lanes.cli show --key riya-7f2a`,
   `... edit --key riya-7f2a --set max_size=100`, `... approve --key riya-7f2a --version 3 --code <current TOTP>`
 
@@ -104,5 +133,8 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
   `KAVACH_STALE_AFTER_SECONDS` in `.env`.
 - Fills on `v2/user_trades` carry no commission, so day P&L excludes fees.
 - TOTP codes are not single-use: a code works for its whole window (the admin token is still required as well).
+- The watch calibrates on its first ceil(1/alpha) ticks per key: about 17 minutes at the default alpha 0.001 per
+  second, during which it shows `calibrating` and raises no alarm.
+- L3 and FROZEN_2FA cancel by contract type on the Delta account: one key per account is assumed.
 - Lane history lives in the same DuckDB file as the decision log (`data/kavach.duckdb` by default); delete it to start
   again from the seed lanes.
