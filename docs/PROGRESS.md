@@ -7,7 +7,7 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 | 0 Bootstrap and research | everyone | done (tag `p0-bootstrap`) |
 | 1 Delta client | Shubham | done (tag `p1-delta-client`); live testnet smoke still to run |
 | 2 Gateway proxy and Cedar gate | Deven | done (tag `p2-gateway`); testnet acceptance still to run |
-| 3 Risk state cache | Deven | not started |
+| 3 Risk state cache | Deven | done (tag `p3-state`); live testnet session still to run |
 | 4 Lane learning, compiler, owner approval | Akshat | not started |
 | 5 Drift watch | Akshat | not started |
 | 6 Ladder and actions | Deven | not started |
@@ -53,6 +53,16 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 - Testnet acceptance (needs keys and a whitelisted Indian IP): `KAVACH_VENUE=testnet` server, then the test bot; the
   in-lane order must come back with a real testnet order id.
 
+## Phase 3: risk state cache (done)
+
+- `kavach/state/`: market view (Delta greeks first, Black-76 fallback flagged approximate, all exposure in BTC), risk
+  state (positions at mark, realized and unrealized P&L in rupees, IST day rollover, net delta, cancel and error rates,
+  staleness), the 6.3 risk-reducing rule, and the Delta WebSocket feed (merged through PR #4).
+- The gate now enforces `DELTA_ABOVE_LANE` and `DAY_LOSS_CAP` from real positions and marks; a stale feed or an
+  unknown delta (live or replay) fails safe for new risk; the server publishes state and metrics events every second.
+- Live check (testnet keys, whitelisted Indian IP): run the server with `KAVACH_VENUE=testnet`, place a 1-contract
+  post-only order through the test bot, and watch the `state` events: positions, net delta and day P&L for the key.
+
 ## How to run
 
 - Install: `uv sync`
@@ -69,3 +79,6 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 - The heartbeat `default_ttl` field appears in one docs example only; check it on testnet in Phase 6.
 - The REST ticker's mark-IV field is not named in the docs (the WebSocket `ticker` has `qiv`); check a live testnet
   option ticker in Phase 1 or 3.
+- Delta does not document the `mark_price` publish interval: if the state flaps to stale on testnet, raise
+  `KAVACH_STALE_AFTER_SECONDS` in `.env`.
+- Fills on `v2/user_trades` carry no commission, so day P&L excludes fees.
