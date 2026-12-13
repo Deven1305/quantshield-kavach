@@ -123,3 +123,35 @@ Facts behind these decisions, with sources, are in `docs/RESEARCH_LOG.md`.
 - **Why:** the plot is made offline and committed; nothing the server runs imports matplotlib.
 - **Alternatives:** a hand-written SVG (more code for one chart).
 
+## 2026-12-13 The W1-ACAS port: what we kept and what we changed
+- **Kept from IBM's code:** weights by recency, the weighted-rank p-value, AdamW (lr 1e-3, weight decay 0.01) on the
+  exact 1-Wasserstein loss over the last 10 scores after every score, two optimiser steps per update (what the code does,
+  whatever its `n_epochs` argument says), the projection's constraint set, the proximity prior.
+- **Changed:** ties count as at least as extreme, not as less extreme: our feature floors make equal scores common, and
+  with the reference's rule a score tying the running maximum gets p = 0 (13.9% alarms at alpha 0.01 on the normal fleet).
+  The projection is exact (bisection) instead of iterative. One score per key (the largest per-feature deviation in
+  forecast-spread units, |y - p50| / scale as the build guide asks) instead of per-feature p-values combined with the
+  Cauchy rule, which is not calibrated when conformal p-values can be exactly 0. The first ceil(1/alpha) scores only
+  calibrate and give no p-value (the reference reports in-sample p-values for them). Alarm when p < alpha.
+- **Why:** an owner-chosen false-alarm budget has to hold on our own telemetry, which is discrete and full of ties;
+  on continuous scores every change gives the reference's numbers.
+- **Alternatives:** randomised tie-breaking (exactly uniform p-values, but alarms that are not reproducible).
+
+## 2026-12-13 Market stress uses the logarithm of realized volatility, on mark prices
+- **Decision:** stress compares the log of 5-minute realized volatility of the mark price with its trailing 24 hours
+  (z > 3), plus the 30-minute drawdown (> 5%) and the spread against its hourly median (> 4x). Flat windows (zero
+  volatility) stay out of the baseline.
+- **Why:** realized volatility is right-skewed; the raw z-score fired for 21 to 32 minutes on each calm October day, the
+  log z-score never did and still fired at 20:52 UTC on the crash day. Mark prices drive P&L and liquidations and move
+  every second; flooring flat windows would let an arbitrary floor decide the baseline.
+- **Alternatives:** a robust (median and MAD) z-score of raw volatility (still skewed); traded-price candles (more flat
+  windows).
+
+## 2026-12-13 The watcher runs in the server process, with its numpy work in a thread
+- **Decision:** the watcher is an asyncio task in the server (outside the gateway package). Reads of the state cache and
+  publishing stay on the event loop; scoring runs in a worker thread; the watch log writes in batches off the loop; Toto
+  runs in its own process.
+- **Why:** one process keeps the demo simple and lets the watcher read the state cache directly; moving the numpy work
+  off the loop cut the loop time per tick from about 6 ms to about 1.2 ms for four keys.
+- **Alternatives:** a separate watcher process (needs a channel for state and for the ladder's mode changes).
+
