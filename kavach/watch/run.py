@@ -87,6 +87,7 @@ class Watcher:
         self._ticks = 0
         self.latest: dict[str, dict[str, Any]] = {}
         self.latest_stress: StressReading | None = None
+        self.last_tick_monotonic: float | None = None
 
     # ------------------------------------------------------------------ configuration
 
@@ -149,9 +150,15 @@ class Watcher:
         self.latest_stress = self.stress.update(now, float(mark))
         return self.latest_stress
 
+    def healthy(self, max_age_seconds: float = 10.0) -> bool:
+        """Ticked recently (the heartbeat keeper acknowledges Delta only while this holds)."""
+        last = self.last_tick_monotonic
+        return last is not None and time.monotonic() - last < max_age_seconds
+
     def _observe(self, now: float) -> tuple[dict[str, np.ndarray], StressReading | None]:
         """Reads of the state cache: on the event loop thread, where the gateway writes it."""
         self._ticks += 1
+        self.last_tick_monotonic = time.monotonic()
         return self.sampler.sample(now), self._stress_tick(now)
 
     def _score(self, now: float, vectors: dict[str, np.ndarray], stress: StressReading | None) -> list[dict[str, Any]]:
