@@ -13,7 +13,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Iterable
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,10 @@ from kavach.state.feed import DeltaStateFeed, market_symbols
 from kavach.venue.base import Venue
 from kavach.venue.delta_testnet import DeltaTestnetVenue
 from kavach.venue.dryrun import DryRunVenue
+from kavach.watch.api import create_watch_router
+from kavach.watch.forecast import build_forecaster
+from kavach.watch.log import WatchLog
+from kavach.watch.run import WatchConfig, Watcher
 
 log = logging.getLogger("kavach.server")
 
@@ -100,7 +105,7 @@ async def build_service(
         engine=DecisionEngine(),
         state=build_state(settings, store, venue),
         venue=venue,
-        bus=EventBus(),
+        bus=EventBus(history=20_000),  # watch events arrive every second per key; keep a few minutes of them
         decision_log=DecisionLog(db if db is not None else db_path(settings)),
         metrics=GatewayMetrics(),
         approvals=ApprovalBook(),
@@ -158,6 +163,32 @@ def start_testnet_feed(settings: Settings, service: GatewayService) -> list[asyn
     return [asyncio.create_task(run())]
 
 
+async def load_forecaster(watcher: Watcher, kind: str) -> None:
+    """Toto takes seconds to load: it loads off the event loop while the watch runs on the EWMA."""
+    watcher.set_forecaster(await asyncio.to_thread(build_forecaster, kind))
+
+
+def seed_testnet_stress(service: GatewayService, watcher: Watcher, *, hours: int = 26) -> list[asyncio.Task[None]]:
+    """Prime the stress baseline with the last day of testnet mark candles (unsigned public reads)."""
+    venue = service.venue
+    if not isinstance(venue, DeltaTestnetVenue):
+        return []
+    symbol = watcher.config.stress_symbol
+
+    async def run() -> None:
+        end = int(time.time())
+        try:
+            candles = await venue.rest.get_candles(f"MARK:{symbol}", "1m", end - hours * 3600, end)
+        except Exception as exc:  # the watch still runs; the z-score just waits for live history
+            log.warning("stress baseline not seeded from testnet: %s", exc)
+            return
+        closes: Iterable[tuple[float, float]] = [(float(c["time"]), float(c["close"])) for c in candles]
+        await asyncio.to_thread(watcher.seed_stress, closes)
+        log.info("stress baseline seeded with %d testnet minutes of %s", len(candles), symbol)
+
+    return [asyncio.create_task(run())]
+
+
 async def _stop_tasks(tasks: list[asyncio.Task[Any]]) -> None:
     for task in tasks:
         task.cancel()
@@ -179,14 +210,29 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             stack.callback(service.decision_log.close)
             lanes = LaneService(lane_store, service, sources=SHADOW_WEEKS)
             lanes.ensure_learned_draft(RIYA_ID)  # a first run puts Riya's learned lane on the card, awaiting approval
+            watch_log = WatchLog(db if db is not None else db_path(resolved))
+            stack.callback(watch_log.close)  # flushes what the watcher buffered
+            watcher = Watcher(
+                service.state,
+                service.bus,
+                config=WatchConfig(alpha=resolved.kavach_watch_alpha, method=resolved.kavach_watch_method),
+                watch_log=watch_log,
+                inr_per_usd=resolved.inr_per_usd,
+            )
+            stack.callback(lambda: watcher.forecaster.close() if watcher.forecaster is not None else None)
             app.state.gateway = service
             app.state.lanes = lanes
+            app.state.watcher = watcher
+            app.state.watch_log = watch_log
             token = resolved.kavach_admin_token
             app.state.admin_token = token.get_secret_value() if token else None
             tasks = [
                 asyncio.create_task(service.decision_log.run()),
                 asyncio.create_task(publish_state(service)),
+                asyncio.create_task(watcher.run()),
+                asyncio.create_task(load_forecaster(watcher, resolved.forecaster)),
                 *start_testnet_feed(resolved, service),
+                *seed_testnet_stress(service, watcher),
             ]
             stack.push_async_callback(_stop_tasks, tasks)
             log.info(
@@ -201,7 +247,7 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
 
 
 def create_server_app(settings: Settings | None = None, *, db: str | Path | None = None) -> FastAPI:
-    return create_app(lifespan=make_lifespan(settings, db=db), routers=[create_lane_router()])
+    return create_app(lifespan=make_lifespan(settings, db=db), routers=[create_lane_router(), create_watch_router()])
 
 
 app = create_server_app()

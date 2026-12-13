@@ -29,6 +29,7 @@ async def test_lane_flow_over_http(tmp_path):
         kavach_client_keys=SecretStr(f"{RIYA}:tok-riya"),
         kavach_admin_token=SecretStr("admin"),
         totp_secret=SecretStr(SECRET),
+        forecaster="ewma",
     )
     app = create_server_app(settings, db=tmp_path / "kavach.duckdb")
     async with app.router.lifespan_context(app):
@@ -61,7 +62,9 @@ async def test_lane_flow_over_http(tmp_path):
 
 
 async def test_lane_routes_answer_typed_refusals(tmp_path):
-    settings = Settings(_env_file=None, kavach_admin_token=SecretStr("admin"), totp_secret=SecretStr(SECRET))
+    settings = Settings(
+        _env_file=None, kavach_admin_token=SecretStr("admin"), totp_secret=SecretStr(SECRET), forecaster="ewma"
+    )
     app = create_server_app(settings, db=tmp_path / "kavach.duckdb")
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)

@@ -27,6 +27,7 @@ def clean_environment(monkeypatch):
 
 
 def settings(**values) -> Settings:
+    values.setdefault("forecaster", "ewma")  # tests never start the Toto worker
     return Settings(_env_file=None, kavach_client_keys=SecretStr(KEYS), **values)
 
 
