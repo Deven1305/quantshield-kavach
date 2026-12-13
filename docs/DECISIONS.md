@@ -71,3 +71,22 @@ Facts behind these decisions, with sources, are in `docs/RESEARCH_LOG.md`.
   request reviewed by a teammate before they merge (rebase merge, so the small commits stay visible).
 - **Why:** code that can move money, even on testnet, gets a second pair of eyes; everything else keeps moving fast.
 - **Alternatives:** everything straight to `main` (fast, but no review of money-moving code).
+
+## 2026-12-13 Dependencies, one line each
+- **Decision:** the whole stack is added now in one reviewed change, pinned to the latest release on PyPI on 13 Dec 2026
+  (exact `==` pins in `pyproject.toml`; `uv.lock` pins everything else).
+- **Why:** one dependency review instead of one per phase, and every teammate resolves exactly the same versions.
+- Runtime:
+  - `fastapi`, `uvicorn`: the gateway proxy and its ASGI server.
+  - `httpx`: async HTTP client for Delta's REST API, mockable with respx.
+  - `websockets`: Delta's private and public WebSocket feeds.
+  - `pydantic`, `pydantic-settings`: typed payloads and the testnet-only settings.
+  - `cedarpy`: Cedar policy evaluation for the inline gate.
+  - `duckdb`: decision log, lanes, telemetry and features in one file (2.0 API: read query results with `fetchall()`).
+  - `numpy`, `pandas`, `scipy`: lane fitting, telemetry features, conformal maths, market stress.
+  - `jinja2`: alert templates in which every number comes from the event.
+  - `pyotp`: TOTP for owner approvals and resume.
+  - `mcp`: the agent's MCP server and the scripted MCP client.
+- Development: `pytest` and `pytest-asyncio` (tests, including async code), `respx` (mocks Delta's HTTP API),
+  `hypothesis` (property tests for risk logic), `ruff` (lint and format), `mypy` (lenient type checks).
+- **Alternatives:** adding each dependency in the phase that first needs it (more pull requests, versions drift apart).

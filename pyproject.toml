@@ -1,0 +1,63 @@
+[project]
+name = "kavach"
+version = "0.1.0"
+description = "Pre-trade safety layer for automated trading on Delta Exchange India (testnet prototype)"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "cedarpy==4.12.2",
+    "duckdb==2.0.1",
+    "fastapi==0.168.0",
+    "httpx==0.29.0",
+    "jinja2==3.1.6",
+    "mcp==2.3.0",
+    "numpy==2.5.5",
+    "pandas==3.1.2",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "pyotp==2.12.5",
+    "scipy==1.18.1",
+    "uvicorn==0.56.0",
+    "websockets==17.4",
+]
+
+[dependency-groups]
+dev = [
+    "hypothesis==6.173.2",
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "respx==0.23.1",
+    "ruff==0.17.7",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.23,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-m", "not testnet and not replay", "--strict-markers", "--import-mode=importlib"]
+markers = [
+    "testnet: talks to Delta India testnet (needs .env and a whitelisted Indian IP)",
+    "replay: runs the offline replay venue scenarios",
+]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
