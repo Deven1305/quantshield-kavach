@@ -33,6 +33,7 @@ Status: **confirmed** = matches our notes; **corrected** = our notes were wrong 
 | D20 | Candles: `GET /v2/history/candles` with `resolution` (1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 1d, 1w), `symbol` (prefixes `MARK:`, `FUNDING:`, `OI:`), `start` and `end` in Unix seconds; at most 2,000 candles per response. | confirmed | https://docs.delta.exchange/#get-historical-ohlc-candles |
 | D21 | Decimals (prices) come back as strings and should be sent as strings; integers such as `size` and `product_id` are unquoted. API timestamps are ISO 8601 unless stated; order and fill timestamps are microsecond integers. | new | https://docs.delta.exchange/#numbers, https://docs.delta.exchange/#timestamps, https://docs.delta.exchange/#orders |
 | D22 | Market maker protection (`PUT /v2/users/update_mmp`, `mmp_trigger` channel) is available to registered market makers by default; limits are set per asset by hand. | confirmed | https://docs.delta.exchange/#update-mmp-config, https://docs.delta.exchange/#mmp-trigger |
+| D23 | Live check on 13 Dec 2026: production `GET /v2/history/candles` (unsigned, with a User-Agent) still serves 1-minute candles for October 2025: `BTCUSD` and `MARK:BTCUSD` from 7 Oct 00:00 to 11 Oct 06:00 UTC, 6,121 each, no missing minute. The crash low on `BTCUSD` is 101,684.5 at 21:20 UTC on 10 Oct, 13.1% under the 20:00 to 20:30 high. Saved as `kavach/sims/data/btc_oct2025_1m.parquet`. | confirmed | https://api.india.delta.exchange/v2/history/candles, `tests/sims/test_candles.py` |
 
 ## Dead Man's Switch (heartbeat)
 
