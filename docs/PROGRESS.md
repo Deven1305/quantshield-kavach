@@ -8,7 +8,7 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 | 1 Delta client | Shubham | done (tag `p1-delta-client`); live testnet smoke still to run |
 | 2 Gateway proxy and Cedar gate | Deven | done (tag `p2-gateway`); testnet acceptance still to run |
 | 3 Risk state cache | Deven | done (tag `p3-state`); live testnet session still to run |
-| 4 Lane learning, compiler, owner approval | Akshat | not started |
+| 4 Lane learning, compiler, owner approval | Akshat | done (tag `p4-lanes`) |
 | 5 Drift watch | Akshat | not started |
 | 6 Ladder and actions | Deven | not started |
 | 7 Replay venue and scenario 1 | Shubham | not started |
@@ -63,6 +63,24 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 - Live check (testnet keys, whitelisted Indian IP): run the server with `KAVACH_VENUE=testnet`, place a 1-contract
   post-only order through the test bot, and watch the `state` events: positions, net delta and day P&L for the key.
 
+## Phase 4: lane learning, compiler and owner approval (done)
+
+- `kavach/sims/data/shadow_week.py`: seeded, modelled history: Riya's strangle bot (1,421 orders over 7 days), a fleet of
+  50 keys plus quiet keys, and the Marketplace creator's 90-day history.
+- `kavach/lanes/`: features, fitter (99th percentile x 1.25, rounded down to the lot; under 30 orders the archetype
+  template), templates, compiler (every lane is validated against the real Cedar policies before it is published),
+  versioned DuckDB store (draft, approved, superseded; an approval is one transaction), the owner's lane card, the lane
+  service and its admin routes, and the CLI (approval path merged through PR #5).
+- Acceptance: Riya's learned card reads BTC weekly options; perpetuals only to hedge; at most 2 lots (200 contracts) per
+  order; at most 0.30 BTC; at most 20 orders a minute; Rs 15,000 set by the owner. Its only change from the seed lane is
+  leverage 10x to 6.25x. Once approved with the owner's TOTP the gate enforces it at once (7x leverage is then
+  `LEVERAGE_ABOVE_LANE`), and the approved lane survives a restart.
+- On a first run every seed lane is stored as approved v1, so the gate is never without a lane; Riya's learned lane
+  waits on the card as v2 until the owner approves it.
+- Try it offline: start the server with `KAVACH_VENUE=dryrun`, then
+  `uv run python -m kavach.lanes.cli show --key riya-7f2a` and
+  `uv run python -m kavach.lanes.cli approve --key riya-7f2a --version 2 --code <current TOTP>`.
+
 ## How to run
 
 - Install: `uv sync`
@@ -72,6 +90,9 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 - Server: `uv run uvicorn kavach.server:app --port 8080` (`KAVACH_VENUE=dryrun` to stay offline)
 - Test bot against a running server: `uv run python -m kavach.sims.bots.test_bot --base-url http://127.0.0.1:8080`
 - Cedar latency benchmark: `uv run pytest -m bench -s` (on a quiet machine)
+- Lane card without a server: `uv run python -m kavach.lanes.cli learn --key riya-7f2a`
+- Lanes on the running server (admin token from `.env`): `uv run python -m kavach.lanes.cli show --key riya-7f2a`,
+  `... edit --key riya-7f2a --set max_size=100`, `... approve --key riya-7f2a --version 3 --code <current TOTP>`
 
 ## Known gaps
 
@@ -82,3 +103,6 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 - Delta does not document the `mark_price` publish interval: if the state flaps to stale on testnet, raise
   `KAVACH_STALE_AFTER_SECONDS` in `.env`.
 - Fills on `v2/user_trades` carry no commission, so day P&L excludes fees.
+- TOTP codes are not single-use: a code works for its whole window (the admin token is still required as well).
+- Lane history lives in the same DuckDB file as the decision log (`data/kavach.duckdb` by default); delete it to start
+  again from the seed lanes.
