@@ -41,7 +41,7 @@ EVENTS = {
         "band": "3 to 9",
         "p_value": 0.0007,
     },
-    "l2": {"name": "Riya", "bot": "strangle bot", "pace": 43, "lane_pace": 20},
+    "l2": {"name": "Riya", "bot": "strangle bot", "pace": 43, "lane_pace": 20, "cause": "pace"},
     "l3": {"name": "Riya", "bot": "strangle bot", "reasons": "HEDGE_ONLY_PRODUCT, PACE_ABOVE_LANE"},
     "frozen": {"name": "agent-01", "bot": "AI agent", "reasons": "leaked key pattern: an order in SOL"},
     "l4": DECK_EVENT,
@@ -66,6 +66,14 @@ def test_every_kind_renders_in_every_language_from_the_events_numbers(kind, lang
             assert inr(value) in text
         elif isinstance(value, int | float):
             assert str(value) in text
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_an_l2_from_drift_says_drift_not_pace(lang):
+    fields = {"name": "Riya", "bot": "strangle bot", "pace": 0, "lane_pace": 20, "cause": "drift"}
+    text = render("l2", fields | {"strong_ticks": 3, "window": 10}, lang)
+    assert "alpha/10" in text and "3" in text and "10" in text and "20" in text
+    assert render("l2", EVENTS["l2"], lang) != text
 
 
 def test_a_missing_field_fails_instead_of_printing_a_blank():

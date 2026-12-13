@@ -1,7 +1,9 @@
 {%- if kind == "l1" -%}
 {{ name }}, your {{ bot }} has been outside its normal pattern since {{ since }}: {{ feature }} {{ value }} (forecast {{ band }}), p = {{ p_value }}. This is an alert only; no order was stopped.
-{%- elif kind == "l2" -%}
+{%- elif kind == "l2" and cause == "pace" -%}
 {{ name }}, your {{ bot }} is running faster than its lane: {{ pace }} orders a minute, lane {{ lane_pace }}. KAVACH has capped its pace at {{ lane_pace }}. Hedges and closing orders still go through.
+{%- elif kind == "l2" -%}
+{{ name }}, your {{ bot }} keeps moving far outside its normal pattern: p under alpha/10 on {{ strong_ticks }} of the last {{ window }} checks. KAVACH has capped its pace at {{ lane_pace }} orders a minute. Hedges and closing orders still go through.
 {%- elif kind == "l3" -%}
 {{ name }}, your {{ bot }} broke its lane: {{ reasons }}. Only risk-reducing orders go through now. Resuming needs your 2FA.
 {%- elif kind == "frozen" -%}

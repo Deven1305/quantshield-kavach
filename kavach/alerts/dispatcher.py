@@ -2,8 +2,9 @@
 and the state cache (rule 4).
 
 - A ladder move to L1, L2, L3 or FROZEN_2FA alerts at once; L4 alerts when the flatten has finished, with what it
-  closed and how long it took. The "since" time and p-value come from the incident's first drift alarm, and the
-  underlying's move is measured from the mark at that alarm.
+  closed and how long it took. The "since" time and p-value come from the incident's first drift alarm (an L4
+  within ``INCIDENT_WINDOW`` of it is the same incident, even after a cool-down), and the underlying's move is
+  measured from the mark at that alarm.
 - A call held for 2FA (its approval is created pending), a mandate breach and a herd warning alert too.
 - At most one message per incident per key: the same (key, kind) within ``window`` seconds is not sent again.
 Each alert is published on the ``alert`` topic for the dashboard, with where it went.
@@ -33,6 +34,7 @@ BOT_NAMES = {
     "market_maker_lite": "market-making bot",
     "agent_default": "AI agent",
 }
+INCIDENT_WINDOW = 3600.0  # seconds from a drift alarm in which an L4 is explained by it
 LEVEL_KINDS = {"L1_NUDGE": "l1", "L2_THROTTLE": "l2", "L3_RISK_REDUCING": "l3", "FROZEN_2FA": "frozen"}
 
 
@@ -103,8 +105,8 @@ class AlertDispatcher:
         return {"name": self._names.get(key, key), "bot": BOT_NAMES.get(archetype, "bot")}
 
     def _remember_alarm(self, key: str, data: dict[str, Any]) -> None:
-        numbers = data.get("numbers") or {}
-        if key not in self._incident and numbers.get("p_value") is not None:
+        numbers, known = data.get("numbers") or {}, self._incident.get(key)
+        if numbers.get("p_value") is not None and (known is None or data["ts"] - known["ts"] > INCIDENT_WINDOW):
             mark = self._gateway.state.market_view().mark("BTCUSD")
             self._incident[key] = {
                 "ts": data["ts"],
@@ -118,8 +120,6 @@ class AlertDispatcher:
             key, mode = str(data["key"]), str(data["to_mode"])
             if mode == "L1_NUDGE" and not str(data.get("cause", "")).startswith("herd"):
                 self._remember_alarm(key, data)
-            if mode == "NORMAL":
-                self._incident.pop(key, None)  # the incident is over
             kind = LEVEL_KINDS.get(mode)
             if kind is None or str(data.get("cause", "")).startswith("herd"):
                 return None  # L4 alerts when its flatten is done; herd warnings alert from the herd topic
@@ -138,6 +138,11 @@ class AlertDispatcher:
                 principal = self._gateway.store.principal(key)
                 pace = self._gateway.state.snapshot(key).pace_1m
                 fields |= {"pace": pace, "lane_pace": principal.lane.max_pace_1m if principal else "?"}
+                if "pace" in str(data.get("cause", "")):
+                    fields |= {"cause": "pace"}
+                else:  # persistent drift
+                    fields |= {"cause": "drift", "strong_ticks": numbers.get("strong_ticks", "?"),
+                               "window": numbers.get("window", "?")}  # fmt: skip
             else:
                 fields |= {"reasons": ", ".join(numbers.get("reasons") or [str(data.get("cause"))])}
             return kind, key, fields
@@ -145,7 +150,9 @@ class AlertDispatcher:
             key = str(data["key"])
             principal = self._gateway.store.principal(key)
             report = data.get("detail") or {}
-            incident = self._incident.get(key, {})
+            incident = self._incident.get(key) or {}
+            if incident and data["ts"] - incident["ts"] > INCIDENT_WINDOW:
+                incident = {}  # an old alarm does not explain this flatten
             mark = self._gateway.state.market_view().mark("BTCUSD")
             start_mark = incident.get("mark")
             move = 0.0 if not (start_mark and mark) else max(0.0, (start_mark - float(mark)) / start_mark * 100)

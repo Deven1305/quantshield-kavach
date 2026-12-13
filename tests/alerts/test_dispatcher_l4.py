@@ -53,6 +53,8 @@ async def test_the_l4_alert_is_composed_from_the_log():
     }
     first = await dispatcher.handle(Event(1, "ladder", T_ALARM, l1))
     assert first["kind"] == "l1" and "02:21" in first["text"] and "p = 0.004" in first["text"]
+    calm = {"key": RIYA_ID, "ts": T_ALARM + 330, "from_mode": "L1_NUDGE", "to_mode": "NORMAL", "cause": "cool-down"}
+    assert await dispatcher.handle(Event(2, "ladder", T_ALARM + 330, calm)) is None  # the same incident goes on
     # the crash: BTC 11% lower; the short put closed for a loss of Rs 14,620 (with fees)
     clock.now = T_DONE
     state.set_mark("BTCUSD", Decimal("103900"))
@@ -61,7 +63,7 @@ async def test_the_l4_alert_is_composed_from_the_log():
     slice_ = {"symbol": PUT, "side": "buy", "size": 100, "allowed": True}
     report = {"started": T_DONE - 2.1, "finished": T_DONE, "orders": [slice_, slice_]}
     flatten = {"ts": T_DONE, "key": RIYA_ID, "kind": "flatten", "detail": report, "result": {"ok": True}}
-    alert = await dispatcher.handle(Event(2, "action", T_DONE, flatten))
+    alert = await dispatcher.handle(Event(3, "action", T_DONE, flatten))
     assert alert["kind"] == "l4"
     assert alert["text"] == (
         "Riya, BTC tezi se 11% se zyada gira. Aapke strangle bot ne apni delta limit (0.30 BTC) chhoo li. Kavach ne "
