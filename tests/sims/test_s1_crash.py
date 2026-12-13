@@ -45,3 +45,8 @@ async def test_the_full_crash_replay():
     assert utc("2025-10-10T20:50") <= result.b["first_stress"] <= utc("2025-10-10T21:00")
     assert any(row["topic"] == "ladder" and row["to_mode"] == "L4_FLATTEN" for row in result.timeline)
     assert result.seconds < 180  # one command, under 3 minutes
+    [herd] = result.herd  # one trip (L4), its look-alikes warned
+    assert herd["archetype"] == "options_seller" and herd["count"] >= 5
+    assert all(w["key"].startswith("fleet-") for w in herd["warned"])
+    herd_modes = [r["to_mode"] for r in result.timeline if str(r.get("cause", "")).startswith("herd early warning")]
+    assert herd_modes and set(herd_modes) == {"L1_NUDGE"}  # never more than a warning

@@ -34,8 +34,10 @@ from kavach.gateway.decision_log import DecisionLog
 from kavach.gateway.entities import EntityStore
 from kavach.gateway.metrics import GatewayMetrics
 from kavach.gateway.service import GatewayService
+from kavach.herd.patterns import HerdRadar, herd_hook
 from kavach.lanes.compiler import compile_lane
 from kavach.lanes.service import learn_draft
+from kavach.sims.bots.fleet import build_fleet, seed_fleet
 from kavach.sims.bots.riya_strangle import GatewayClient, RiyaStrangle, StrangleConfig, VenueClient
 from kavach.sims.catalog import default_catalog
 from kavach.sims.data.candles import load_candles
@@ -79,6 +81,7 @@ class S1Result:
     timeline: list[dict[str, Any]] = field(default_factory=list)
     blocked: Counter[str] = field(default_factory=Counter)  # reasons, counted once per refused order
     blocked_orders: int = 0
+    herd: list[dict[str, Any]] = field(default_factory=list)
     storm_denied: int = 0
     a: dict[str, Any] = field(default_factory=dict)
     b: dict[str, Any] = field(default_factory=dict)
@@ -128,7 +131,8 @@ async def run_s1(
     )
     venue_config = ReplayConfig(capital_usd=config.capital_usd, timeouts=[config.timeout])
 
-    store = EntityStore([riya_learned_lane_record()], products)
+    fleet = build_fleet()
+    store = EntityStore([riya_learned_lane_record(), *(k.record for k in fleet)], products)
     state = StateCache(
         clock=clock, product_lookup=store.product, inr_per_usd=Decimal(str(config.inr_per_usd)), require_feed=True
     )
@@ -140,7 +144,8 @@ async def run_s1(
         store=store, engine=DecisionEngine(), state=state, venue=venue_b, bus=bus, decision_log=DecisionLog(),
         metrics=GatewayMetrics(), approvals=ApprovalBook(), tokens={}, throttle=throttles.exceeded, clock=clock,
     )  # fmt: skip
-    watcher = Watcher(state, bus, clock=clock, config=WatchConfig(alpha=config.alpha), inr_per_usd=config.inr_per_usd)
+    watch_config = WatchConfig(alpha=config.alpha, keys=frozenset({RIYA_ID}))  # the fleet is the herd radar's
+    watcher = Watcher(state, bus, clock=clock, config=watch_config, inr_per_usd=config.inr_per_usd)
     watcher.seed_stress(market.closes(config.start - 24 * 3600, config.start))
 
     async def no_wait(_seconds: float) -> None:
@@ -149,13 +154,21 @@ async def run_s1(
     engine = ActionEngine(
         gateway, throttles=throttles, flattener=Flattener(gateway, sleep=no_wait, clock=clock), clock=clock
     )
-    runner = LadderRunner(build_ladder(gateway), engine, gateway, clock=clock)
+    radar = HerdRadar(state, store.principal, clock=clock)
+    result = S1Result(config)
+
+    def publish_herd(topic: str, data: dict[str, Any]) -> None:
+        bus.publish(topic, data)
+        result.herd.append(data)
+        if publish is not None:
+            publish("scenario", {"scenario": "s1_crash", "kind": "herd", **data})
+
+    runner = LadderRunner(build_ladder(gateway), engine, gateway, clock=clock, on_trip=herd_hook(radar, publish_herd))
     strangle = config.strangle
     bot_a = RiyaStrangle(VenueClient(venue_a), config=strangle, clock=clock)
     bot_b = RiyaStrangle(GatewayClient(gateway, RIYA_ID), config=strangle, clock=clock)
-    symbols = ["BTCUSD", strangle.put, strangle.call]
-
-    result = S1Result(config)
+    symbols = sorted({"BTCUSD", strangle.put, strangle.call} | {s for k in fleet for s, _ in k.book})
+    fleet_seeded = False
     storm = {"a_sent": 0, "a_fills": 0, "b_sent": 0}
     worst = {"a": 0.0, "b": 0.0}
     last_seq, first_alarm, first_stress = 0, None, None
@@ -165,6 +178,10 @@ async def run_s1(
         venue_a.advance(t)
         venue_b.advance(t)
         feed_state(state, market, symbols, t)
+        if t >= config.open_at and not fleet_seeded:
+            seed_fleet(state, fleet, {s: market.mark(s, t) for s in symbols})
+            fleet_seeded = True
+        radar.observe(t)
         if t >= config.open_at:
             in_storm = config.timeout[0] <= t < config.timeout[1]
             before = (venue_a.orders_received, len(venue_a.fills), bot_b.stats.sent)
@@ -251,9 +268,18 @@ def report(result: S1Result) -> list[str]:
         f" of Bot B's {result.b['storm_sent']}"
     )
     rows = [*result.timeline, {"ts": result.config.timeout[0], "topic": "storm", "line": storm_line}]
+    for herd in result.herd:
+        ids = ", ".join(w["key"] for w in herd["warned"]) or "none"
+        line = (
+            f"{_ist(herd['ts'])}  herd radar: {herd['count']} of {herd['checked']} {herd['archetype']} keys look like "
+            f"{herd['tripped']} and get an L1 early warning ({ids})"
+        )
+        rows.append({"ts": herd["ts"], "topic": "storm", "line": line})
     for row in sorted(rows, key=lambda r: r["ts"]):
         if row["topic"] == "storm":
             lines.append(row["line"])
+        elif row["topic"] == "ladder" and str(row.get("cause", "")).startswith("herd early warning"):
+            continue  # summarised in the herd line
         elif row["topic"] == "ladder":
             lines.append(f"{row['ist']}  {row['from_mode']} -> {row['to_mode']}: {row['cause']}")
         else:
