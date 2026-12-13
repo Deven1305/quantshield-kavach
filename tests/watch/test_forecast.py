@@ -1,0 +1,136 @@
+"""Forecasters: the EWMA band, the Toto worker protocol (with a stand-in worker), and the fallback rules."""
+
+import sys
+import textwrap
+
+import numpy as np
+import pytest
+
+from kavach.watch.forecast import (
+    EwmaForecaster,
+    FallbackForecaster,
+    Forecast,
+    ForecasterError,
+    ForecasterUnavailable,
+    TotoWorkerForecaster,
+    build_forecaster,
+)
+
+FAKE_WORKER = textwrap.dedent(
+    """
+    import json, sys, time
+    print(json.dumps({"ready": True, "model": "stand-in", "load_ms": 1.0}), flush=True)
+    for line in sys.stdin:
+        request = json.loads(line)
+        horizon = request["horizon"]
+        if horizon == 99:
+            print(json.dumps({"error": "boom"}), flush=True)
+            continue
+        if horizon == 98:
+            sys.exit(3)
+        if horizon == 97:
+            time.sleep(1.5)
+        last = [[[(f[-1] if f[-1] is not None else 0.0)] * horizon for f in s] for s in request["target"]]
+        shift = lambda d: [[[v + d for v in f] for f in s] for s in last]
+        print(json.dumps({"p10": shift(-1), "p50": last, "p90": shift(1), "elapsed_ms": 0.5}), flush=True)
+    """
+)
+
+
+@pytest.fixture
+def worker(tmp_path):
+    script = tmp_path / "worker.py"
+    script.write_text(FAKE_WORKER, encoding="utf-8")
+    toto = TotoWorkerForecaster(command=[sys.executable, str(script)], timeout=1.0, load_timeout=20)
+    yield toto
+    toto.close()
+
+
+def test_ewma_of_a_constant_is_a_point():
+    forecast = EwmaForecaster(halflife=10).forecast(np.full((2, 3, 50), 7.0), horizon=4)
+    assert forecast.p50.shape == (2, 3, 4)
+    assert np.allclose(forecast.p10, 7) and np.allclose(forecast.p50, 7) and np.allclose(forecast.p90, 7)
+
+
+def test_ewma_band_covers_about_eighty_percent_of_noise():
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=4000)
+    model = EwmaForecaster(halflife=60)
+    inside = []
+    for t in range(700, 4000, 5):
+        f = model.forecast(x[None, None, :t], horizon=1)
+        inside.append(f.p10[0, 0, 0] <= x[t] <= f.p90[0, 0, 0])
+    assert 0.72 <= np.mean(inside) <= 0.88
+
+
+def test_ewma_follows_a_level_shift_and_fills_gaps():
+    x = np.concatenate([np.zeros(300), np.full(300, 10.0)])
+    assert EwmaForecaster(halflife=30).forecast(x[None, None, :], 1).p50[0, 0, 0] == pytest.approx(10, rel=0.01)
+    gappy = np.array([[[1.0, 2.0, np.nan, np.nan]]])
+    assert EwmaForecaster(halflife=1).forecast(gappy, 1).p50[0, 0, 0] == pytest.approx(
+        EwmaForecaster(halflife=1).forecast(np.array([[[1.0, 2.0, 2.0, 2.0]]]), 1).p50[0, 0, 0]
+    )
+
+
+def test_toto_worker_round_trip(worker):
+    assert worker.start()["ready"] is True
+    context = np.arange(30, dtype=float).reshape(2, 3, 5)
+    context[1, 2, -1] = np.nan  # sent as null
+    forecast = worker.forecast(context, horizon=4)
+    assert forecast.p50.shape == (2, 3, 4) and forecast.model == worker.model_id
+    assert forecast.p50[0, 0, 0] == 4 and forecast.p10[0, 0, 0] == 3 and forecast.p90[0, 0, 0] == 5
+    assert forecast.p50[1, 2, 0] == 0  # the stand-in reads null as 0
+
+
+def test_toto_worker_errors(worker):
+    worker.start()
+    with pytest.raises(ForecasterError, match="boom"):
+        worker.forecast(np.zeros((1, 1, 3)), horizon=99)
+    assert worker.forecast(np.zeros((1, 1, 3)), horizon=2).p50.shape == (1, 1, 2)  # still in step after an error
+    with pytest.raises(ForecasterError, match="no reply"):
+        worker.forecast(np.zeros((1, 1, 3)), horizon=97)
+    with pytest.raises(ForecasterError, match="not running"):  # stopped: a late reply cannot be misread
+        worker.forecast(np.zeros((1, 1, 3)), horizon=2)
+
+
+def test_toto_worker_exit_is_reported(worker):
+    worker.start()
+    with pytest.raises(ForecasterError, match="exited"):
+        worker.forecast(np.zeros((1, 1, 3)), horizon=98)
+
+
+def test_a_missing_worker_environment_falls_back_to_ewma(tmp_path):
+    with pytest.raises(ForecasterUnavailable, match="uv sync --project forecast_worker"):
+        TotoWorkerForecaster(worker_dir=tmp_path).start()
+    chosen = build_forecaster("toto", worker_dir=tmp_path)
+    assert chosen.name == "ewma" and not chosen.primary_active and "uv sync" in chosen.reason
+    assert build_forecaster("ewma").reason == "FORECASTER=ewma"
+
+
+class Flaky:
+    name = "toto"
+
+    def __init__(self, *, fail=False, elapsed=1.0):
+        self.fail, self.elapsed, self.closed = fail, elapsed, False
+
+    def forecast(self, context, horizon):
+        if self.fail:
+            raise ForecasterError("worker died")
+        z = np.zeros((*context.shape[:-1], horizon))
+        return Forecast(z, z, z, model="toto", elapsed_ms=self.elapsed)
+
+    def close(self):
+        self.closed = True
+
+
+def test_fallback_switches_on_failure_and_on_repeated_slowness():
+    context = np.ones((1, 2, 20))
+    broken = Flaky(fail=True)
+    chosen = FallbackForecaster(broken, EwmaForecaster())
+    assert chosen.forecast(context, 3).model == "ewma"
+    assert chosen.name == "ewma" and broken.closed and "worker died" in chosen.reason
+
+    slow = Flaky(elapsed=5000)
+    chosen = FallbackForecaster(slow, EwmaForecaster(), budget_ms=2000, strikes=3)
+    assert [chosen.forecast(context, 1).model for _ in range(4)] == ["toto", "toto", "ewma", "ewma"]
+    assert slow.closed and "budget" in chosen.reason
