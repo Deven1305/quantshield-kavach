@@ -50,6 +50,7 @@ class DecisionLog:
         self._insert = f"INSERT INTO decisions ({', '.join(NAMES)}) VALUES ({', '.join('?' for _ in NAMES)})"  # noqa: S608
         self._flush_interval = flush_interval
         self._buffer: list[tuple[Any, ...]] = []
+        self._buffer_lock = threading.Lock()  # record() runs on the event loop, flush() on a worker thread
         self._lock = threading.Lock()
 
     def record(self, row: Mapping[str, Any]) -> None:
@@ -57,10 +58,12 @@ class DecisionLog:
         for name in NAMES:
             value = row.get(name)
             values.append(",".join(value) if name == "reasons" and isinstance(value, list | tuple) else value)
-        self._buffer.append(tuple(values))
+        with self._buffer_lock:
+            self._buffer.append(tuple(values))
 
     def flush(self) -> int:
-        rows, self._buffer = self._buffer, []
+        with self._buffer_lock:
+            rows, self._buffer = self._buffer, []
         if not rows:
             return 0
         with self._lock:
