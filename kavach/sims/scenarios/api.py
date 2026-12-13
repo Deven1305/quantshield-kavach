@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, Request
 
 from kavach.agent.mcp_server import build_server
 from kavach.agent.scripted_agent import run_script
+from kavach.alerts.dispatcher import Notifier
 from kavach.gateway.app import KavachHTTPError, json_body, require_admin
 from kavach.gateway.bus import EventBus
 from kavach.sims.scenarios.s1_crash import S1Config, report, run_s1
@@ -30,7 +31,16 @@ from kavach.venue.replay_market import utc
 
 
 class ScenarioRunner:
-    def __init__(self, bus: EventBus, loop: asyncio.AbstractEventLoop) -> None:
+    def __init__(
+        self,
+        bus: EventBus,
+        loop: asyncio.AbstractEventLoop,
+        *,
+        notifier: Callable[[], Notifier] | None = None,
+        alert_lang: str = "hinglish",
+    ) -> None:
+        self._notifier = notifier  # scenario 1 alerts Riya's owner through this, like the live server would
+        self._alert_lang = alert_lang
         self._bus, self._loop = bus, loop
         self._thread: threading.Thread | None = None
         self.state: dict[str, Any] = {
@@ -70,7 +80,10 @@ class ScenarioRunner:
 
         def run() -> None:
             try:
-                result = asyncio.run(run_s1(config, publish=self._publish, pace=paced))
+                run = run_s1(
+                    config, publish=self._publish, pace=paced, notifier=self._notifier, alert_lang=self._alert_lang
+                )
+                result = asyncio.run(run)
                 self.state["report"] = report(result)
             except Exception as exc:  # the dashboard shows it; the server keeps running
                 self.state["error"] = f"{type(exc).__name__}: {exc}"

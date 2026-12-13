@@ -27,6 +27,7 @@ from kavach.actions.engine import ActionEngine
 from kavach.actions.flatten import Flattener
 from kavach.actions.runner import LadderRunner, build_ladder
 from kavach.actions.throttle import ThrottleBook
+from kavach.alerts.dispatcher import AlertDispatcher, Notifier
 from kavach.gateway.approvals import ApprovalBook
 from kavach.gateway.bus import EventBus
 from kavach.gateway.decision import DecisionEngine
@@ -83,6 +84,7 @@ class S1Result:
     blocked_orders: int = 0
     herd: list[dict[str, Any]] = field(default_factory=list)
     storm_denied: int = 0
+    alerts: list[dict[str, Any]] = field(default_factory=list)  # what Riya's owner was sent, when a notifier is set
     a: dict[str, Any] = field(default_factory=dict)
     b: dict[str, Any] = field(default_factory=dict)
     seconds: float = 0.0
@@ -119,9 +121,13 @@ async def run_s1(
     *,
     publish: Callable[[str, dict[str, Any]], None] | None = None,
     pace: Callable[[float], Awaitable[None]] | None = None,
+    notifier: Callable[[], Notifier] | None = None,
+    alert_lang: str = "hinglish",
 ) -> S1Result:
     """Run the replay; ``publish`` gets dashboard events (points every sample, the timeline, the result) and ``pace``
-    is awaited after each sample with the replay time (a dashboard run slows the crash down to watch it)."""
+    is awaited after each sample with the replay time (a dashboard run slows the crash down to watch it).
+    ``notifier`` builds where Bot B's owner is alerted (on the replay clock); it is called inside this run's own
+    event loop, which then owns its connections."""
     config = config or S1Config()
     started = time.perf_counter()
     clock = SimClock(config.start)
@@ -156,12 +162,15 @@ async def run_s1(
     )
     radar = HerdRadar(state, store.principal, clock=clock)
     result = S1Result(config)
+    names = {RIYA_ID: "Riya"}
+    alerts = AlertDispatcher(gateway, notifier(), lang=alert_lang, names=names, clock=clock) if notifier else None
+    watch_low: dict[str, dict[str, Any]] = {}  # per key, the tick with the lowest p-value since the last publish
 
     def publish_herd(topic: str, data: dict[str, Any]) -> None:
         bus.publish(topic, data)
         result.herd.append(data)
         if publish is not None:
-            publish("scenario", {"scenario": "s1_crash", "kind": "herd", **data})
+            publish("scenario", {**data, "scenario": "s1_crash", "kind": "herd"})
 
     runner = LadderRunner(build_ladder(gateway), engine, gateway, clock=clock, on_trip=herd_hook(radar, publish_herd))
     strangle = config.strangle
@@ -192,6 +201,15 @@ async def run_s1(
                 storm["a_fills"] += len(venue_a.fills) - before[1]
                 storm["b_sent"] += bot_b.stats.sent - before[2]
         watch_events = watcher.tick(t)
+        for event in watch_events:  # the drift panel gets one point per 30 s: the lowest p-value, so no dip is lost
+            held, p = watch_low.get(event["key"]), event.get("p_value")
+            if held is None or (p is not None and (held.get("p_value") is None or p < held["p_value"])):
+                watch_low[event["key"]] = event
+        if (t - config.start) % 30 == 0:
+            for event in watch_low.values():
+                if publish is not None:
+                    publish("scenario", {**event, "scenario": "s1_crash", "kind": "watch"})
+            watch_low.clear()
         for event in [e for e in bus.recent(limit=500) if e.seq > last_seq]:
             last_seq = event.seq
             if event.topic == "decision":
@@ -205,8 +223,13 @@ async def run_s1(
                 entry = {"ts": event.ts, "ist": _ist(event.ts), "topic": event.topic, **event.data}
                 result.timeline.append(entry)
                 if publish is not None:
-                    publish("scenario", {"scenario": "s1_crash", "kind": "timeline", **entry})
+                    row = {**entry, "action": entry.get("kind")} if event.topic == "action" else entry
+                    publish("scenario", {**row, "scenario": "s1_crash", "kind": "timeline"})
             runner.handle(event)
+            if alerts is not None and (alert := await alerts.handle(event)) is not None:
+                result.alerts.append(alert)
+                if publish is not None:
+                    publish("alert", {**alert, "scenario": "s1_crash"})
         runner.check(t)
         await engine.idle()
         for event in watch_events:
@@ -231,7 +254,7 @@ async def run_s1(
             }
             result.series.append(point)
             if publish is not None:
-                publish("scenario", {"scenario": "s1_crash", "kind": "point", **point})
+                publish("scenario", {**point, "scenario": "s1_crash", "kind": "point"})
             if pace is not None:
                 await pace(t)
         t += config.step
@@ -248,9 +271,22 @@ async def run_s1(
     result.b["first_alarm"] = first_alarm
     result.b["first_stress"] = first_stress
     result.seconds = round(time.perf_counter() - started, 1)
+    if alerts is not None and (close := getattr(alerts.notifier, "aclose", None)) is not None:
+        await close()
     if publish is not None:
+        rate = config.inr_per_usd
+        summary = {  # the run's own numbers, for the dashboard to format (the table is text for the console)
+            "a_pnl_inr": round(result.a["pnl_usd"] * rate),
+            "b_pnl_inr": round(result.b["pnl_usd"] * rate),
+            "a_liquidated_at": result.a["liquidated_at"],
+            "b_liquidated_at": result.b["liquidated_at"],
+            "blocked_orders": result.blocked_orders,
+            "storm": {"a_sent": storm["a_sent"], "a_fills": result.a["storm_fills"], "b_sent": storm["b_sent"],
+                      "b_denied": result.storm_denied},
+            "capital_inr": round(config.capital_usd * rate),
+        }  # fmt: skip
         result_event = {"scenario": "s1_crash", "kind": "result", "table": result.table(), "report": report(result)}
-        publish("scenario", result_event | {"note": MODELLED_NOTE})
+        publish("scenario", result_event | {"summary": summary, "note": MODELLED_NOTE})
     return result
 
 
@@ -278,8 +314,8 @@ def report(result: S1Result) -> list[str]:
     for row in sorted(rows, key=lambda r: r["ts"]):
         if row["topic"] == "storm":
             lines.append(row["line"])
-        elif row["topic"] == "ladder" and str(row.get("cause", "")).startswith("herd early warning"):
-            continue  # summarised in the herd line
+        elif row.get("key", RIYA_ID) != RIYA_ID:
+            continue  # the fleet's warnings and their cool-downs: summarised in the herd line
         elif row["topic"] == "ladder":
             lines.append(f"{row['ist']}  {row['from_mode']} -> {row['to_mode']}: {row['cause']}")
         else:

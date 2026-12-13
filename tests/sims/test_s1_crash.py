@@ -2,6 +2,7 @@
 
 import pytest
 
+from kavach.alerts.telegram import ConsoleNotifier
 from kavach.sims.scenarios.s1_crash import S1Config, report, run_s1
 from kavach.venue.replay_market import utc
 
@@ -12,7 +13,10 @@ STORM = S1Config(
 
 
 async def test_the_timeout_storm_fills_duplicates_for_a_and_is_blocked_for_b():
-    result = await run_s1(STORM)
+    console, published = ConsoleNotifier(sink=lambda line: None), []
+    result = await run_s1(
+        STORM, publish=lambda topic, data: published.append((topic, data)), notifier=lambda: console, alert_lang="en"
+    )
     a_bot, b_bot = result.a["bot"], result.b["bot"]
     assert a_bot["statuses"].get(504, 0) >= 10  # Bot A: the retries timed out, and filled
     assert result.a["storm_fills"] >= 10
@@ -24,6 +28,13 @@ async def test_the_timeout_storm_fills_duplicates_for_a_and_is_blocked_for_b():
     assert abs(result.b["net_delta_btc"]) < abs(result.a["net_delta_btc"])  # A carries the duplicates' short
     lines = report(result)
     assert lines[0].startswith("Scenario 1") and "modelled" in lines[0]
+    cool_down = {"ts": STORM.end, "ist": "02:46:51 IST", "topic": "ladder", "key": "fleet-01", "from_mode": "L1_NUDGE"}
+    result.timeline.append(cool_down | {"to_mode": "NORMAL", "cause": "cool-down: no trigger"})
+    assert report(result) == lines  # a look-alike's own moves are in the herd line, not Riya's timeline
+    sent = [data for topic, data in published if topic == "alert"]
+    assert sent == [a | {"scenario": "s1_crash"} for a in result.alerts] and len(console.sent) == len(sent)
+    assert {"l3", "l4"} & {a["kind"] for a in sent}  # the trip reached Riya's owner, on the replay clock
+    assert all(a["key"] == "riya-7f2a" and STORM.start <= a["ts"] <= STORM.end for a in sent)
 
 
 async def test_the_replay_is_deterministic():

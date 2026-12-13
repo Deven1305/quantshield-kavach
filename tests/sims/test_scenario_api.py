@@ -38,8 +38,17 @@ async def test_scenario_one_runs_from_the_dashboard_route(tmp_path):
             status = (await client.get("/kavach/scenarios/s1")).json()
             assert status["running"] is False and status["error"] is None
             assert status["report"][0].startswith("Scenario 1")
-            kinds = {e.data["kind"] for e in app.state.gateway.bus.recent("scenario", limit=1000)}
-            assert {"point", "timeline", "result"} <= kinds
+            events = app.state.gateway.bus.recent("scenario", limit=1000)
+            kinds = {e.data["kind"] for e in events if e.data["scenario"] == "s1_crash"}
+            assert {"point", "timeline", "result"} <= kinds <= {"start", "point", "timeline", "watch", "herd", "result"}
+            actions = [e.data for e in events if e.data["kind"] == "timeline" and e.data["topic"] == "action"]
+            assert actions and all(a["action"] and a["key"] for a in actions)  # its own kind, kept apart
+            alerts = [e.data for e in app.state.gateway.bus.recent("alert") if e.data.get("scenario") == "s1_crash"]
+            assert alerts and alerts[0]["channel"] == "console"  # no Telegram token in these settings
+            [done] = [e.data for e in events if e.data["kind"] == "result"]
+            summary = done["summary"]
+            assert isinstance(summary["a_pnl_inr"], int) and summary["capital_inr"] == 255_000
+            assert summary["blocked_orders"] >= summary["storm"]["b_denied"] >= 0
 
 
 async def test_one_scenario_at_a_time():

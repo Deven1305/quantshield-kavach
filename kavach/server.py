@@ -317,7 +317,12 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             notifier = build_notifier(resolved)
             alerts = AlertDispatcher(service, notifier, lang=resolved.alert_lang, names=ALERT_NAMES, clock=clock)
             app.state.alerts = alerts
-            app.state.scenarios = ScenarioRunner(service.bus, asyncio.get_running_loop())
+            app.state.scenarios = ScenarioRunner(
+                service.bus,
+                asyncio.get_running_loop(),
+                notifier=lambda: build_notifier(resolved),
+                alert_lang=resolved.alert_lang,
+            )
             replay_tasks: list[asyncio.Task[None]] = []
             if isinstance(service.venue, ReplayVenue):
                 service.venue.on_fill = owner_fills(service.state, default=RIYA_ID)

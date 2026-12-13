@@ -49,6 +49,9 @@ class TelegramNotifier:
         response = await self._client.post(f"{self._base}/{method}", json=payload)
         return response.json() if response.content else {}
 
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
     async def send(self, text: str, buttons: tuple[str, ...], *, key: str, kind: str) -> dict[str, Any]:
         actions = ("resume", "keep", "report")
         keyboard = [
