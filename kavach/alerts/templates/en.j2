@@ -1,0 +1,15 @@
+{%- if kind == "l1" -%}
+{{ name }}, your {{ bot }} has been outside its normal pattern since {{ since }}: {{ feature }} {{ value }} (forecast {{ band }}), p = {{ p_value }}. This is an alert only; no order was stopped.
+{%- elif kind == "l2" -%}
+{{ name }}, your {{ bot }} is running faster than its lane: {{ pace }} orders a minute, lane {{ lane_pace }}. KAVACH has capped its pace at {{ lane_pace }}. Hedges and closing orders still go through.
+{%- elif kind == "l3" -%}
+{{ name }}, your {{ bot }} broke its lane: {{ reasons }}. Only risk-reducing orders go through now. Resuming needs your 2FA.
+{%- elif kind == "l4" -%}
+{{ name }}, {{ underlying }} fell more than {{ move_pct }}% fast. Your {{ bot }} reached its delta limit ({{ delta_limit_btc }} BTC). What KAVACH did: stopped new risk-adding orders, and bought back {{ closed }} in {{ seconds }} s. Today's loss Rs {{ day_loss_inr | inr }}, your limit Rs {{ cap_inr | inr }}. The bot is paused. Why: since {{ since }} the market was outside its normal pattern (p = {{ p_value }}).
+{%- elif kind == "held" -%}
+{{ name }}, a {{ action }} request is held for your 2FA. Enter your code to approve it; nothing happens without it.
+{%- elif kind == "mandate" -%}
+{{ strategy }} left its mandate: {{ diff }}. New copies are paused; open positions are unchanged. You can follow (2FA) or exit.
+{%- elif kind == "herd" -%}
+Early warning: {{ count }} {{ archetype }} keys look like {{ tripped }}. This is an alert only; no key was stopped or throttled.
+{%- endif -%}
