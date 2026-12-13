@@ -11,7 +11,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 TEMPLATES_DIR = Path(__file__).with_name("templates")
 LANGS = ("en", "hi", "hinglish")
-KINDS = ("l1", "l2", "l3", "l4", "held", "mandate", "herd")
+KINDS = ("l1", "l2", "l3", "frozen", "l4", "held", "mandate", "herd")
 BUTTONS = {
     "en": ("Resume (2FA)", "Keep paused", "Show report"),
     "hi": ("फिर शुरू करें (2FA)", "रुका रहने दें", "रिपोर्ट देखें"),

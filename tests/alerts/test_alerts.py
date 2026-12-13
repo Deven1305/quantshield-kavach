@@ -43,9 +43,10 @@ EVENTS = {
     },
     "l2": {"name": "Riya", "bot": "strangle bot", "pace": 43, "lane_pace": 20},
     "l3": {"name": "Riya", "bot": "strangle bot", "reasons": "HEDGE_ONLY_PRODUCT, PACE_ABOVE_LANE"},
+    "frozen": {"name": "agent-01", "bot": "AI agent", "reasons": "leaked key pattern: an order in SOL"},
     "l4": DECK_EVENT,
-    "held": {"name": "agent-01", "action": "close_all_positions"},
-    "mandate": {"strategy": "btc-3x-trend", "diff": "leverage 3x -> 20x; underlying ['BTC'] -> PEPE"},
+    "held": {"name": "agent-01", "action": "close all positions"},
+    "mandate": {"strategy": "btc-3x-trend", "diff": "leverage 3x -> 20x; underlying BTC -> PEPE"},
     "herd": {"count": 10, "archetype": "options_seller", "tripped": "riya-7f2a"},
 }
 
@@ -109,6 +110,28 @@ async def test_one_message_per_incident_per_key():
     )
     assert (await dispatcher.handle(breach))["kind"] == "mandate"
     assert [e.data["kind"] for e in dispatcher._gateway.bus.recent("alert")] == ["herd", "mandate"]
+
+
+async def test_live_events_held_frozen_and_a_list_in_a_mandate_diff():
+    """The shapes the gateway, the ladder and the copy engine really publish (seen on the dashboard)."""
+    console = ConsoleNotifier(sink=lambda line: None)
+    dispatcher = AlertDispatcher(FakeGateway(), console, lang="en", window=600, clock=lambda: 1000.0)
+    pending = {"id": "a1", "principal": "agent-01", "action": "CloseAllPositions", "symbol": "*", "status": "pending"}
+    held = await dispatcher.handle(Event(1, "approval", 1000.0, pending))
+    assert held["kind"] == "held" and "a close all positions request is held for your 2FA" in held["text"]
+    done = Event(2, "approval", 1000.0, {**pending, "status": "approved"})
+    assert await dispatcher.handle(done) is None  # resolving it is not a new alert
+
+    def ladder(seq, mode, cause):
+        return Event(seq, "ladder", 1000.0, {"key": "agent-01", "to_mode": mode, "cause": cause, "ts": 1000.0})
+
+    l3 = await dispatcher.handle(ladder(3, "L3_RISK_REDUCING", "LEVERAGE_ABOVE_LANE"))
+    frozen = await dispatcher.handle(ladder(4, "FROZEN_2FA", "leaked key pattern: an order in SOL"))
+    assert l3["kind"] == "l3" and "Only risk-reducing orders go through now" in l3["text"]
+    assert frozen["kind"] == "frozen" and "Every order is refused" in frozen["text"]  # not hidden behind the L3 one
+    diff = {"underlying": {"mandate": ["BTC"], "order": "PEPE"}, "leverage": {"mandate": "3x", "order": "20x"}}
+    breach = Event(5, "mandate", 1000.0, {"kind": "breach", "strategy": "btc-3x-trend", "diff": diff})
+    assert "left its mandate: underlying BTC -> PEPE; leverage 3x -> 20x." in (await dispatcher.handle(breach))["text"]
 
 
 TOKEN, CHAT = "123:secret-token", "4242"

@@ -4,6 +4,8 @@
 {{ name }}, aapka {{ bot }} lane se tez chal raha hai: {{ pace }} orders/minute, lane {{ lane_pace }}. Kavach ne pace {{ lane_pace }} par limit kar di. Hedge aur closing orders chalte rahenge.
 {%- elif kind == "l3" -%}
 {{ name }}, aapke {{ bot }} ne lane todi: {{ reasons }}. Ab sirf risk kam karne wale orders jayenge. Resume ke liye 2FA chahiye.
+{%- elif kind == "frozen" -%}
+{{ name }}, aapke {{ bot }} ki key freeze kar di gayi hai: {{ reasons }}. 2FA se resume karne tak har order roka jayega.
 {%- elif kind == "l4" -%}
 {{ name }}, {{ underlying }} tezi se {{ move_pct }}% se zyada gira. Aapke {{ bot }} ne apni delta limit ({{ delta_limit_btc }} BTC) chhoo li. Kavach ne kya kiya: naye risk wale orders band, aur {{ closed }} {{ seconds }} sec mein wapas kharide. Aaj ka loss Rs {{ day_loss_inr | inr }}, aapki limit Rs {{ cap_inr | inr }}. Bot paused hai. Wajah: {{ since }} se market apne normal pattern se bahar tha (p = {{ p_value }}).
 {%- elif kind == "held" -%}

@@ -4,6 +4,8 @@
 {{ name }}, your {{ bot }} is running faster than its lane: {{ pace }} orders a minute, lane {{ lane_pace }}. KAVACH has capped its pace at {{ lane_pace }}. Hedges and closing orders still go through.
 {%- elif kind == "l3" -%}
 {{ name }}, your {{ bot }} broke its lane: {{ reasons }}. Only risk-reducing orders go through now. Resuming needs your 2FA.
+{%- elif kind == "frozen" -%}
+{{ name }}, your {{ bot }}'s key is frozen: {{ reasons }}. Every order is refused until you resume it with your 2FA.
 {%- elif kind == "l4" -%}
 {{ name }}, {{ underlying }} fell more than {{ move_pct }}% fast. Your {{ bot }} reached its delta limit ({{ delta_limit_btc }} BTC). What KAVACH did: stopped new risk-adding orders, and bought back {{ closed }} in {{ seconds }} s. Today's loss Rs {{ day_loss_inr | inr }}, your limit Rs {{ cap_inr | inr }}. The bot is paused. Why: since {{ since }} the market was outside its normal pattern (p = {{ p_value }}).
 {%- elif kind == "held" -%}

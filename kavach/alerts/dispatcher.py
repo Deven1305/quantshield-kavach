@@ -1,10 +1,10 @@
 """One clear alert per incident: bus events become messages in the owner's language, every number from the events
 and the state cache (rule 4).
 
-- A ladder move to L1, L2 or L3 (or FROZEN_2FA) alerts at once; L4 alerts when the flatten has finished, with what it
+- A ladder move to L1, L2, L3 or FROZEN_2FA alerts at once; L4 alerts when the flatten has finished, with what it
   closed and how long it took. The "since" time and p-value come from the incident's first drift alarm, and the
   underlying's move is measured from the mark at that alarm.
-- A call held for 2FA, a mandate breach and a herd warning alert too.
+- A call held for 2FA (its approval is created pending), a mandate breach and a herd warning alert too.
 - At most one message per incident per key: the same (key, kind) within ``window`` seconds is not sent again.
 Each alert is published on the ``alert`` topic for the dashboard, with where it went.
 """
@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import math
+import re
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -32,7 +33,7 @@ BOT_NAMES = {
     "market_maker_lite": "market-making bot",
     "agent_default": "AI agent",
 }
-LEVEL_KINDS = {"L1_NUDGE": "l1", "L2_THROTTLE": "l2", "L3_RISK_REDUCING": "l3", "FROZEN_2FA": "l3"}
+LEVEL_KINDS = {"L1_NUDGE": "l1", "L2_THROTTLE": "l2", "L3_RISK_REDUCING": "l3", "FROZEN_2FA": "frozen"}
 
 
 class Notifier(Protocol):
@@ -43,6 +44,16 @@ class Notifier(Protocol):
 
 def _hhmm(ts: float) -> str:
     return (datetime.fromtimestamp(ts, UTC) + IST).strftime("%H:%M")
+
+
+def _words(action: str) -> str:
+    """A Cedar action name as the owner reads it: 'CloseAllPositions' -> 'close all positions'."""
+    return re.sub(r"(?<!^)(?=[A-Z])", " ", action).lower()
+
+
+def _plain(value: Any) -> str:
+    """A mandate value as text: a list of underlyings reads 'BTC, ETH', not "['BTC', 'ETH']"."""
+    return ", ".join(str(v) for v in value) if isinstance(value, list | tuple) else str(value)
 
 
 def _closed(orders: list[dict[str, Any]], gateway: GatewayService) -> str:
@@ -151,11 +162,13 @@ class AlertDispatcher:
                 "p_value": incident.get("p_value", "n/a"),
             }
             return "l4", key, fields
-        if event.topic == "approval" and data.get("status") == "held":
+        if event.topic == "approval" and data.get("status") == "pending":
             key = str(data.get("principal"))
-            return "held", key, self._who(key) | {"action": data.get("action", "close-all")}
+            return "held", key, self._who(key) | {"action": _words(str(data.get("action", "CloseAllPositions")))}
         if event.topic == "mandate" and data.get("kind") == "breach":
-            diff = "; ".join(f"{k} {v['mandate']} -> {v['order']}" for k, v in (data.get("diff") or {}).items())
+            diff = "; ".join(
+                f"{k} {_plain(v['mandate'])} -> {_plain(v['order'])}" for k, v in (data.get("diff") or {}).items()
+            )
             return "mandate", str(data["strategy"]), {"strategy": data["strategy"], "diff": diff}
         if event.topic == "herd" and data.get("count"):
             fields = {"count": data["count"], "archetype": data["archetype"], "tripped": data["tripped"]}
