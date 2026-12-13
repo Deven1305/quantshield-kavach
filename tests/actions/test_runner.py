@@ -54,3 +54,17 @@ async def test_day_loss_at_the_cap_flattens_after_five_seconds_then_the_owner_re
     assert gateway.state.snapshot(RIYA_ID).positions == {}  # flattened through the gate
     assert runner.resume(RIYA_ID).to_mode == NORMAL
     assert gateway.store.principal(RIYA_ID).lane_mode == NORMAL
+
+
+async def test_a_trip_warns_look_alikes_at_l1_only(gateway, engine, clock):
+    ladder = build_ladder(gateway)
+    calls = []
+
+    def on_trip(trip):
+        calls.append(trip.key)
+        return [("agent-01", "herd early warning: looks like riya-7f2a (similarity 0.90)")]
+
+    runner = LadderRunner(ladder, engine, gateway, clock=clock, on_trip=on_trip)
+    runner.force(RIYA_ID, L3)
+    assert calls == [RIYA_ID] and ladder.mode("agent-01") == "L1_NUDGE"
+    await engine.idle()
