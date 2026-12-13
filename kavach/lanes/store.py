@@ -137,11 +137,21 @@ class LaneStore:
         if target.status == "superseded":
             raise ValueError(f"{key} v{version} was superseded; approve a newer draft instead")
         with self._lock:
-            self._conn.execute("UPDATE lanes SET status = 'superseded' WHERE key = ? AND status = 'approved'", [key])
-            self._conn.execute(
-                "UPDATE lanes SET status = 'approved', approved_at = ?, approved_by = ? WHERE key = ? AND version = ?",
-                [self._clock(), approved_by, key, version],
-            )
+            # One transaction: a failure between the two updates must never leave the key with no approved lane.
+            self._conn.execute("BEGIN TRANSACTION")
+            try:
+                self._conn.execute(
+                    "UPDATE lanes SET status = 'superseded' WHERE key = ? AND status = 'approved'", [key]
+                )
+                self._conn.execute(
+                    "UPDATE lanes SET status = 'approved', approved_at = ?, approved_by = ? "
+                    "WHERE key = ? AND version = ?",
+                    [self._clock(), approved_by, key, version],
+                )
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            self._conn.execute("COMMIT")
         approved = self.get(key, version)
         if approved is None:  # pragma: no cover
             raise RuntimeError("approved lane vanished")

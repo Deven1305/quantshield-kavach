@@ -83,3 +83,31 @@ def test_card_formats_limited_hours():
     values = {item["label"]: item["value"] for item in card["items"]}
     assert values["Active hours (IST)"] == "09:00-12:00, 20:00-22:00"
     assert values["Size"] == "at most 50 contracts per order"
+
+
+class _FailOnApprove:
+    """A connection that fails on the second approval update, as a full disk would."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql, *args):
+        if "SET status = 'approved'" in sql:
+            raise RuntimeError("disk full")
+        return self._conn.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
+def test_a_failed_approval_keeps_the_previous_lane():
+    store = LaneStore()
+    seed = store.save_draft(RIYA.id, RIYA.lane, source="seed")
+    store.approve(RIYA.id, seed.version, approved_by="seed")
+    edit = store.save_draft(RIYA.id, RIYA.lane.model_copy(update={"max_size": 100}), source="edit")
+    real, store._conn = store._conn, _FailOnApprove(store._conn)
+    with pytest.raises(RuntimeError, match="disk full"):
+        store.approve(RIYA.id, edit.version, approved_by="owner")
+    store._conn = real
+    assert store.approved(RIYA.id).version == seed.version  # rolled back: never left without an approved lane
+    assert store.get(RIYA.id, edit.version).status == "draft"
