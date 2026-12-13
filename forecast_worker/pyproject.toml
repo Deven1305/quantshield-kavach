@@ -1,0 +1,18 @@
+[project]
+name = "kavach-forecast-worker"
+version = "0.1.0"
+description = "Optional Toto 2 forecaster for the KAVACH drift watch, run as a separate process"
+requires-python = ">=3.12,<3.13"
+# gluonts (required by toto-2) pins pandas<3, so Toto cannot share the main environment (pandas 3); it gets its own lock.
+dependencies = [
+    "toto-models==1.0.0",
+    "torch==2.15.0",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
