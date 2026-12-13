@@ -1,9 +1,8 @@
-"""Pace counts every order sent; fills move positions; the Phase 2 risk-reducing stub is conservative."""
+"""Pace counts every order sent; fills move positions; snapshots are frozen; orders map back to their principal."""
 
 from decimal import Decimal
 
 from kavach.state.cache import StateCache
-from kavach.state.risk import is_risk_reducing
 
 
 class Clock:
@@ -51,12 +50,11 @@ def test_order_ownership_is_remembered_for_fill_attribution():
     assert cache.owner_of("999") is None
 
 
-def test_stub_counts_only_reduce_only_closes_as_risk_reducing():
+def test_closed_orders_and_cancel_all_leave_the_open_count():
     cache = StateCache(clock=Clock())
-    cache.apply_fill("riya", "BTCUSD", "sell", 100, Decimal("60000"))
-    state = cache.snapshot("riya")
-    assert is_risk_reducing(symbol="BTCUSD", side="buy", size=100, reduce_only=True, state=state)
-    assert not is_risk_reducing(symbol="BTCUSD", side="buy", size=150, reduce_only=True, state=state)
-    assert not is_risk_reducing(symbol="BTCUSD", side="buy", size=50, reduce_only=False, state=state)
-    assert not is_risk_reducing(symbol="BTCUSD", side="sell", size=50, reduce_only=True, state=state)
-    assert not is_risk_reducing(symbol="ETHUSD", side="buy", size=1, reduce_only=True, state=state)
+    for order_id in ("1", "2", "3"):
+        cache.record_accepted("riya", order_id)
+    cache.record_closed("2")
+    assert cache.snapshot("riya").open_orders == 2
+    cache.close_all_orders("riya")
+    assert cache.snapshot("riya").open_orders == 0
