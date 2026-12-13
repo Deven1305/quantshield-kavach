@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.duckdb
+*.duckdb.wal
+data/cache/
+recordings/
+node_modules/
+dashboard/dist/
+.DS_Store
