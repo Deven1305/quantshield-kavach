@@ -106,10 +106,11 @@ class TelemetrySampler:
                 self._last_size[key] = float(np.mean([s for _, s in sizes]))
         return self._last_size.get(key, 0.0)
 
-    def sample(self, now: float) -> dict[str, np.ndarray]:
-        """One vector per key, appended to its ring and returned."""
+    def sample(self, now: float, *, only: frozenset[str] | None = None) -> dict[str, np.ndarray]:
+        """One vector per key (or per key in ``only``), appended to its ring and returned."""
         vectors = {}
-        for key in sorted(set(self._state.principals()) | set(self._sizes)):
+        keys = set(self._state.principals()) | set(self._sizes)
+        for key in sorted(keys if only is None else keys & only):
             snap = self._state.snapshot(key)
             upnl = self._upnl[key]
             upnl.append((now, float(snap.unrealized_usd) * self._inr))
