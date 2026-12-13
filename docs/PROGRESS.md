@@ -6,7 +6,7 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 |---|---|---|
 | 0 Bootstrap and research | everyone | done (tag `p0-bootstrap`) |
 | 1 Delta client | Shubham | done (tag `p1-delta-client`); live testnet smoke still to run |
-| 2 Gateway proxy and Cedar gate | Deven | not started |
+| 2 Gateway proxy and Cedar gate | Deven | done (tag `p2-gateway`); testnet acceptance still to run |
 | 3 Risk state cache | Deven | not started |
 | 4 Lane learning, compiler, owner approval | Akshat | not started |
 | 5 Drift watch | Akshat | not started |
@@ -39,12 +39,29 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
   `uv run python -m kavach.tools.delta_smoke` places one post-only 1-contract buy 30% below mark, reads it back over
   REST and the `orders` channel, cancels it and prints the latencies. Record the latencies here after the first run.
 
+## Phase 2: gateway proxy and Cedar gate (done)
+
+- `kavach/gateway/`: Cedar schema and policies (one forbid per reason code, tagged `@id`), atomic entity store,
+  decision engine (policies parsed once; `NoDecision` or any evaluation error fails safe), order-path service (pace,
+  hours, leverage, 50 ms budget, 2FA holds, batch checks, product-field consistency), Delta-compatible routes,
+  dashboard routes behind the admin token, SSE, DuckDB decision log, latency metrics (merged through PR #3).
+- `kavach/venue/`: testnet venue (single-shot forwarding) and the offline dry-run venue; `kavach/server.py` composes
+  everything outside the gateway package; an allowlist test proves the order path imports no model or watcher code.
+- Measured (quiet laptop, `uv run pytest -m bench`): Cedar p50 about 210 us, p99 620 to 860 us over 10,000 evaluations.
+- Dry-run acceptance (real uvicorn + `kavach.sims.bots.test_bot`): in-lane order accepted; `SIZE_ABOVE_LANE`,
+  `SYMBOL_NOT_IN_LANE` and `LEVERAGE_ABOVE_LANE` denied; close-all held for 2FA; cancel accepted.
+- Testnet acceptance (needs keys and a whitelisted Indian IP): `KAVACH_VENUE=testnet` server, then the test bot; the
+  in-lane order must come back with a real testnet order id.
+
 ## How to run
 
 - Install: `uv sync`
 - Unit tests: `uv run pytest -q` (testnet tests: `uv run pytest -m testnet`, needs `.env` and a whitelisted Indian IP)
 - Lint: `uv run ruff check . && uv run ruff format --check .`
 - Environment check: `uv run python -m kavach.tools.check_env` (prints status only, never a value)
+- Server: `uv run uvicorn kavach.server:app --port 8080` (`KAVACH_VENUE=dryrun` to stay offline)
+- Test bot against a running server: `uv run python -m kavach.sims.bots.test_bot --base-url http://127.0.0.1:8080`
+- Cedar latency benchmark: `uv run pytest -m bench -s` (on a quiet machine)
 
 ## Known gaps
 
