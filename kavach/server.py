@@ -14,7 +14,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -45,11 +45,14 @@ from kavach.lanes.sources import SHADOW_WEEKS
 from kavach.lanes.store import LaneStore
 from kavach.sims.catalog import default_catalog
 from kavach.sims.principals import DEMO_PRINCIPALS, RIYA_ID
+from kavach.sims.scenarios.api import ScenarioRunner, create_scenario_router
 from kavach.state.cache import StateCache
 from kavach.state.feed import DeltaStateFeed, market_symbols
 from kavach.venue.base import Venue
 from kavach.venue.delta_testnet import DeltaTestnetVenue
 from kavach.venue.dryrun import DryRunVenue
+from kavach.venue.replay import ReplayVenue
+from kavach.venue.replay_driver import REPLAY_START, ReplayClock, build_replay_venue, drive, owner_fills
 from kavach.watch.api import create_watch_router
 from kavach.watch.forecast import build_forecaster
 from kavach.watch.log import WatchLog
@@ -67,7 +70,7 @@ DRYRUN_MARKS = {
 }
 
 
-def choose_venue(settings: Settings) -> Venue:
+def choose_venue(settings: Settings, *, clock: Callable[[], float] | None = None) -> Venue:
     has_keys = settings.delta_api_key is not None and settings.delta_api_secret is not None
     mode = settings.kavach_venue
     if mode == "auto":
@@ -83,7 +86,9 @@ def choose_venue(settings: Settings) -> Venue:
         return DeltaTestnetVenue(rest)
     if mode == "dryrun":
         return DryRunVenue(default_catalog(), marks=DRYRUN_MARKS)
-    raise RuntimeError(f"KAVACH_VENUE={mode} is not available in this build yet")
+    if mode == "replay":
+        return build_replay_venue(clock or ReplayClock(speed=settings.replay_speed))
+    raise RuntimeError(f"KAVACH_VENUE={mode} is not available")
 
 
 def token_map(settings: Settings) -> dict[str, str]:
@@ -103,33 +108,40 @@ async def build_service(
     db: str | Path | None = None,
     lane_store: LaneStore | None = None,
     throttles: ThrottleBook | None = None,
+    clock: Callable[[], float] = time.time,
 ) -> GatewayService:
-    venue = venue or choose_venue(settings)
+    venue = venue or choose_venue(settings, clock=clock)
     products = await venue.load_products()
     principals = bootstrap_lanes(lane_store, DEMO_PRINCIPALS) if lane_store is not None else list(DEMO_PRINCIPALS)
     store = EntityStore(principals, products)
     return GatewayService(
         store=store,
         engine=DecisionEngine(),
-        state=build_state(settings, store, venue),
+        state=build_state(settings, store, venue, clock=clock),
         venue=venue,
-        bus=EventBus(history=20_000),  # watch events arrive every second per key; keep a few minutes of them
+        bus=EventBus(history=20_000, clock=clock),  # watch events arrive every second per key: keep minutes of them
         decision_log=DecisionLog(db if db is not None else db_path(settings)),
         metrics=GatewayMetrics(),
         approvals=ApprovalBook(),
         tokens=token_map(settings),
         throttle=throttles.exceeded if throttles is not None else None,
         totp_secret=settings.totp_secret.get_secret_value() if settings.totp_secret else None,
+        clock=clock,
     )
 
 
-def build_state(settings: Settings, store: EntityStore, venue: Venue) -> StateCache:
-    """A live venue must keep the state fresh; the offline dry run has no feed, so staleness does not apply."""
+def build_state(
+    settings: Settings, store: EntityStore, venue: Venue, *, clock: Callable[[], float] = time.time
+) -> StateCache:
+    """A live or replayed venue must keep the state fresh; the offline dry run has no feed, so staleness does not
+    apply. On the replay the stale limit is in replayed seconds, so it scales with the speed."""
+    replay = isinstance(venue, ReplayVenue)
     return StateCache(
+        clock=clock,
         product_lookup=store.product,
         inr_per_usd=Decimal(str(settings.inr_per_usd)),
-        stale_after=settings.kavach_stale_after_seconds,
-        require_feed=isinstance(venue, DeltaTestnetVenue),
+        stale_after=settings.kavach_stale_after_seconds * (settings.replay_speed if replay else 1),
+        require_feed=isinstance(venue, DeltaTestnetVenue | ReplayVenue),
     )
 
 
@@ -222,18 +234,31 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
         async with contextlib.AsyncExitStack() as stack:
             lane_store = LaneStore(db if db is not None else db_path(resolved))
             stack.callback(lane_store.close)
-            throttles = ThrottleBook()
-            service = await build_service(resolved, db=db, lane_store=lane_store, throttles=throttles)
+            # One clock for the whole stack: the wall clock, or on the replay one REPLAY_SPEED times faster.
+            replay = resolved.kavach_venue == "replay"
+            speed = float(resolved.replay_speed) if replay else 1.0
+            clock: Callable[[], float] = ReplayClock(speed=speed) if replay else time.time
+            venue = choose_venue(resolved, clock=clock) if replay else None
+            throttles = ThrottleBook(clock=clock) if replay else ThrottleBook()
+            service = await build_service(
+                resolved, venue=venue, db=db, lane_store=lane_store, throttles=throttles, clock=clock
+            )
             stack.push_async_callback(service.venue.aclose)
             stack.callback(service.decision_log.close)
             lanes = LaneService(lane_store, service, sources=SHADOW_WEEKS)
             lanes.ensure_learned_draft(RIYA_ID)  # a first run puts Riya's learned lane on the card, awaiting approval
             watch_log = WatchLog(db if db is not None else db_path(resolved))
             stack.callback(watch_log.close)  # flushes what the watcher buffered
+            watch_config = WatchConfig(
+                alpha=resolved.kavach_watch_alpha,
+                method=resolved.kavach_watch_method,
+                sample_seconds=5.0 if replay else 1.0,  # on the replay a tick is 5 replayed seconds
+            )
             watcher = Watcher(
                 service.state,
                 service.bus,
-                config=WatchConfig(alpha=resolved.kavach_watch_alpha, method=resolved.kavach_watch_method),
+                clock=clock,
+                config=watch_config,
                 watch_log=watch_log,
                 inr_per_usd=resolved.inr_per_usd,
             )
@@ -242,8 +267,15 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             app.state.lanes = lanes
             action_log = ActionLog(db if db is not None else db_path(resolved))
             stack.callback(action_log.close)
-            engine = ActionEngine(service, throttles=throttles, flattener=Flattener(service), action_log=action_log)
-            ladder = LadderRunner(build_ladder(service), engine, service)
+            flattener = Flattener(service, clock=clock)
+            engine = ActionEngine(service, throttles=throttles, flattener=flattener, action_log=action_log, clock=clock)
+            ladder = LadderRunner(build_ladder(service), engine, service, clock=clock)
+            app.state.scenarios = ScenarioRunner(service.bus, asyncio.get_running_loop())
+            replay_tasks: list[asyncio.Task[None]] = []
+            if isinstance(service.venue, ReplayVenue):
+                service.venue.on_fill = owner_fills(service.state, default=RIYA_ID)
+                watcher.seed_stress(service.venue.market.closes(REPLAY_START - 24 * 3600, REPLAY_START))
+                replay_tasks.append(asyncio.create_task(drive(service.venue, service.state)))
             keeper = build_heartbeat(service, watcher)
             app.state.watcher = watcher
             app.state.watch_log = watch_log
@@ -256,9 +288,10 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             tasks = [
                 asyncio.create_task(service.decision_log.run()),
                 asyncio.create_task(publish_state(service)),
-                asyncio.create_task(watcher.run()),
+                asyncio.create_task(watcher.run(speed=speed)),
                 asyncio.create_task(load_forecaster(watcher, resolved.forecaster)),
-                asyncio.create_task(ladder.run()),
+                asyncio.create_task(ladder.run(speed=speed)),
+                *replay_tasks,
                 *([asyncio.create_task(keeper.run())] if keeper is not None else []),
                 *start_testnet_feed(resolved, service),
                 *seed_testnet_stress(service, watcher),
@@ -278,7 +311,7 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
 def create_server_app(settings: Settings | None = None, *, db: str | Path | None = None) -> FastAPI:
     return create_app(
         lifespan=make_lifespan(settings, db=db),
-        routers=[create_lane_router(), create_watch_router(), create_actions_router()],
+        routers=[create_lane_router(), create_watch_router(), create_actions_router(), create_scenario_router()],
     )
 
 
