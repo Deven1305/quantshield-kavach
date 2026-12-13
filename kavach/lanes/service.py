@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from kavach.gateway.entities import Lane, PrincipalRecord
 from kavach.gateway.service import GatewayService
 from kavach.lanes.card import lane_card
-from kavach.lanes.compiler import compile_lane
+from kavach.lanes.compiler import LaneCompileError, compile_lane
 from kavach.lanes.features import compute_features
 from kavach.lanes.fitter import fit_lane
 from kavach.lanes.records import OrderRecord
@@ -24,7 +24,38 @@ from kavach.lanes.templates import TEMPLATES
 
 
 class LaneError(ValueError):
-    """A lane action was refused (bad TOTP, unknown key or version, invalid edit)."""
+    """A lane action was refused. ``status`` and ``code`` are what the HTTP routes answer."""
+
+    status = 400
+    code = "LANE_INVALID"
+
+
+class LaneNotFound(LaneError):
+    status = 404
+    code = "LANE_NOT_FOUND"
+
+
+class OwnerCodeInvalid(LaneError):
+    status = 403
+    code = "TOTP_INVALID"
+
+
+class LaneConflict(LaneError):
+    status = 409
+    code = "LANE_CONFLICT"
+
+
+def learn_draft(
+    principal: PrincipalRecord, records: Sequence[OrderRecord], *, cap: int | None = None
+) -> tuple[Lane, str, dict[str, Any]]:
+    """A lane from a key's history, or its archetype template when it has none. The day-loss cap is the owner's
+    number (the current lane's unless ``cap`` overrides it); it is never learned."""
+    day_loss_cap = principal.lane.day_loss_cap_inr if cap is None else cap
+    if not records:
+        template = TEMPLATES.get(principal.archetype, TEMPLATES["trend_follower"])
+        return template.model_copy(update={"day_loss_cap_inr": day_loss_cap}), "template", {"orders": 0}
+    fitted = fit_lane(compute_features(records), day_loss_cap_inr=day_loss_cap, archetype=principal.archetype)
+    return fitted.lane, fitted.source, fitted.evidence
 
 
 def bootstrap_lanes(store: LaneStore, principals: Iterable[PrincipalRecord]) -> list[PrincipalRecord]:
@@ -58,8 +89,14 @@ class LaneService:
     def _principal(self, key: str) -> PrincipalRecord:
         principal = self._gateway.store.principal(key)
         if principal is None:
-            raise LaneError(f"unknown key {key}")
+            raise LaneNotFound(f"unknown key {key}")
         return principal
+
+    def _latest(self, key: str) -> LaneVersion:
+        latest = self.store.latest(key)
+        if latest is None:
+            raise LaneNotFound(f"no lane for {key}")
+        return latest
 
     def overview(self) -> list[dict[str, Any]]:
         rows = []
@@ -76,22 +113,14 @@ class LaneService:
         return rows
 
     def card(self, key: str) -> dict[str, Any]:
-        latest = self.store.latest(key)
-        if latest is None:
-            raise LaneError(f"no lane for {key}")
-        return lane_card(latest, approved=self.store.approved(key))
+        return lane_card(self._latest(key), approved=self.store.approved(key))
 
     def learn(self, key: str) -> LaneVersion:
         """A new draft from the key's shadow week (or its archetype template when the key is quiet)."""
         principal = self._principal(key)
-        records = list(self._sources.get(key, lambda: [])())
-        cap = principal.lane.day_loss_cap_inr  # the owner's own number carries over; it is never learned
-        if not records:
-            template = TEMPLATES.get(principal.archetype, TEMPLATES["trend_follower"])
-            lane = template.model_copy(update={"day_loss_cap_inr": cap})
-            return self.store.save_draft(key, lane, source="template", evidence={"orders": 0})
-        fitted = fit_lane(compute_features(records), day_loss_cap_inr=cap, archetype=principal.archetype)
-        return self.store.save_draft(key, fitted.lane, source=fitted.source, evidence=fitted.evidence)
+        source = self._sources.get(key)
+        lane, origin, evidence = learn_draft(principal, list(source()) if source else [])
+        return self.store.save_draft(key, lane, source=origin, evidence=evidence)
 
     def ensure_learned_draft(self, key: str) -> LaneVersion | None:
         """On a first run, put a learned draft on the card so the owner can approve it."""
@@ -107,18 +136,17 @@ class LaneService:
         unknown = set(changes) - set(Lane.model_fields)
         if unknown:
             raise LaneError(f"unknown lane fields: {sorted(unknown)}")
-        latest = self.store.latest(key)
-        if latest is None:
-            raise LaneError(f"no lane for {key}")
+        latest = self._latest(key)
         try:
             lane = Lane.model_validate({**latest.lane.model_dump(), **changes})
         except ValidationError as exc:
-            raise LaneError(f"invalid lane edit: {exc.errors()[0]['msg']}") from exc
+            first = exc.errors()[0]
+            raise LaneError(f"invalid lane edit: {'.'.join(map(str, first['loc']))}: {first['msg']}") from exc
         return self.store.save_draft(key, lane, source="edit", evidence=latest.evidence)
 
     def approve(self, key: str, version: int, *, code: str | None, approved_by: str = "owner") -> PrincipalRecord:
         if not self._gateway.verify_owner_code(code):
-            raise LaneError("invalid TOTP code")
+            raise OwnerCodeInvalid("invalid TOTP code")
         return self.apply_approved(key, version, approved_by=approved_by)
 
     def apply_approved(self, key: str, version: int, *, approved_by: str) -> PrincipalRecord:
@@ -126,8 +154,13 @@ class LaneService:
         principal = self._principal(key)
         draft = self.store.get(key, version)
         if draft is None:
-            raise LaneError(f"no version {version} for {key}")
-        record = compile_lane(principal, draft.lane, version=version)  # validate before anything is recorded
+            raise LaneNotFound(f"no version {version} for {key}")
+        if draft.status == "superseded":
+            raise LaneConflict(f"{key} v{version} was superseded; edit the current lane and approve that draft")
+        try:
+            record = compile_lane(principal, draft.lane, version=version)  # validate before anything is recorded
+        except LaneCompileError as exc:
+            raise LaneError(str(exc)) from exc
         self.store.approve(key, version, approved_by=approved_by)
         self._gateway.store.upsert_principal(record)
         self._gateway.bus.publish(

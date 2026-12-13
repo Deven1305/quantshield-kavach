@@ -11,7 +11,14 @@ from kavach.gateway.decision_log import DecisionLog
 from kavach.gateway.entities import EntityStore
 from kavach.gateway.metrics import GatewayMetrics
 from kavach.gateway.service import GatewayService
-from kavach.lanes.service import LaneError, LaneService, bootstrap_lanes
+from kavach.lanes.service import (
+    LaneConflict,
+    LaneError,
+    LaneNotFound,
+    LaneService,
+    OwnerCodeInvalid,
+    bootstrap_lanes,
+)
 from kavach.lanes.store import LaneStore
 from kavach.sims.catalog import BTCUSD, default_catalog
 from kavach.sims.data.shadow_week import riya_shadow_week
@@ -120,3 +127,20 @@ def test_overview_flags_pending_drafts(lanes):
     rows = {row["key"]: row for row in lanes.overview()}
     assert rows[RIYA_ID] == {"key": RIYA_ID, "approved_version": 1, "latest_version": 2, "pending": True}
     assert rows[AGENT_ID]["pending"] is False
+
+
+def test_refusals_are_typed(lanes):
+    draft = lanes.learn(RIYA_ID)
+    with pytest.raises(OwnerCodeInvalid):
+        lanes.approve(RIYA_ID, draft.version, code=wrong_code())
+    with pytest.raises(LaneNotFound):
+        lanes.approve(RIYA_ID, 99, code=code())
+    lanes.approve(RIYA_ID, draft.version, code=code())
+    with pytest.raises(LaneConflict, match="superseded"):
+        lanes.approve(RIYA_ID, 1, code=code())  # the seed lane was replaced; rolling back means a new edit
+    assert gate(lanes).store.principal(RIYA_ID).lane_version == draft.version
+
+
+def test_edit_errors_name_the_field(lanes):
+    with pytest.raises(LaneError, match="max_size"):
+        lanes.edit(RIYA_ID, {"max_size": -1})

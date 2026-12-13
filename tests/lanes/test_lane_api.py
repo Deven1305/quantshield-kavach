@@ -58,3 +58,27 @@ async def test_lane_flow_over_http(tmp_path):
             overview = {row["key"]: row for row in (await client.get("/kavach/lanes", headers=ADMIN)).json()}
             assert overview[RIYA]["pending"] is True
             assert (await client.get("/kavach/lanes/nobody/card", headers=ADMIN)).status_code == 404
+
+
+async def test_lane_routes_answer_typed_refusals(tmp_path):
+    settings = Settings(_env_file=None, kavach_admin_token=SecretStr("admin"), totp_secret=SecretStr(SECRET))
+    app = create_server_app(settings, db=tmp_path / "kavach.duckdb")
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://kavach", headers=ADMIN) as client:
+            now = pyotp.TOTP(SECRET).now()
+
+            async def post(path, body):
+                response = await client.post(f"/kavach/lanes/{RIYA}/{path}", json=body)
+                return response.status_code, response.json().get("error", {}).get("code")
+
+            assert await post("edit", {"changes": {"teleport": 1}}) == (400, "LANE_INVALID")
+            assert await post("approve", {"version": True, "code": now}) == (400, "bad_request")
+            assert await post("approve", {"version": 99, "code": now}) == (404, "LANE_NOT_FOUND")
+            assert (await client.post(f"/kavach/lanes/{RIYA}/approve", json={"version": 2, "code": now})).is_success
+            assert await post("approve", {"version": 1, "code": now}) == (409, "LANE_CONFLICT")
+
+            agent = (await client.post("/kavach/lanes/agent-01/learn")).json()
+            assert (agent["version"], agent["source"]) == (2, "template")
+            history = (await client.get(f"/kavach/lanes/{RIYA}/history")).json()
+            assert [v["status"] for v in history] == ["superseded", "approved"]
