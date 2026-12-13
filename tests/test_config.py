@@ -192,3 +192,15 @@ def test_get_settings_refuses_production(monkeypatch):
     monkeypatch.setenv("DELTA_WS_URL", "wss://socket.india.delta.exchange")
     with pytest.raises(ValidationError, match="production host"):
         config.get_settings()
+
+
+@pytest.mark.parametrize("alpha", ["0", "0.5", "-0.01", "1"])
+def test_watch_alpha_must_be_a_small_probability(monkeypatch, alpha):
+    monkeypatch.setenv("KAVACH_WATCH_ALPHA", alpha)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+def test_watch_defaults():
+    settings = Settings(_env_file=None)
+    assert (settings.kavach_watch_alpha, settings.kavach_watch_method) == (0.001, "w1acas")
