@@ -33,10 +33,10 @@ from kavach.gateway.metrics import GatewayMetrics
 from kavach.gateway.service import GatewayService
 from kavach.lanes.api import create_lane_router
 from kavach.lanes.service import LaneService, bootstrap_lanes
+from kavach.lanes.sources import SHADOW_WEEKS
 from kavach.lanes.store import LaneStore
 from kavach.sims.catalog import default_catalog
-from kavach.sims.data.shadow_week import fleet_shadow_week, riya_shadow_week
-from kavach.sims.principals import DEMO_PRINCIPALS, FLEET_ID, RIYA_ID
+from kavach.sims.principals import DEMO_PRINCIPALS, RIYA_ID
 from kavach.state.cache import StateCache
 from kavach.state.feed import DeltaStateFeed, market_symbols
 from kavach.venue.base import Venue
@@ -46,8 +46,6 @@ from kavach.venue.dryrun import DryRunVenue
 log = logging.getLogger("kavach.server")
 
 STATE_PUBLISH_SECONDS = 1.0
-# Shadow weeks the lane service learns from (modelled data); keys without one get their archetype template.
-LANE_SOURCES = {RIYA_ID: riya_shadow_week, FLEET_ID: lambda: fleet_shadow_week()["fleet-01"]}
 
 DRYRUN_MARKS = {
     "BTCUSD": Decimal("90000"),
@@ -160,39 +158,44 @@ def start_testnet_feed(settings: Settings, service: GatewayService) -> list[asyn
     return [asyncio.create_task(run())]
 
 
+async def _stop_tasks(tasks: list[asyncio.Task[Any]]) -> None:
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
 def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = None):
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resolved = settings or get_settings()
-        lane_store = LaneStore(db if db is not None else db_path(resolved))
-        service = await build_service(resolved, db=db, lane_store=lane_store)
-        lanes = LaneService(lane_store, service, sources=LANE_SOURCES)
-        lanes.ensure_learned_draft(RIYA_ID)  # a first run puts Riya's learned lane on the card, awaiting approval
-        app.state.gateway = service
-        app.state.lanes = lanes
-        app.state.admin_token = resolved.kavach_admin_token.get_secret_value() if resolved.kavach_admin_token else None
-        tasks = [
-            asyncio.create_task(service.decision_log.run()),
-            asyncio.create_task(publish_state(service)),
-            *start_testnet_feed(resolved, service),
-        ]
-        log.info(
-            "KAVACH ready: venue=%s principals=%d products=%d",
-            service.venue.name,
-            len(service.store.snapshot().principals),
-            len(service.store.snapshot().products),
-        )
-        try:
+        # Everything opened is registered on the stack straight away, so a failed start-up still closes it (in reverse).
+        async with contextlib.AsyncExitStack() as stack:
+            lane_store = LaneStore(db if db is not None else db_path(resolved))
+            stack.callback(lane_store.close)
+            service = await build_service(resolved, db=db, lane_store=lane_store)
+            stack.push_async_callback(service.venue.aclose)
+            stack.callback(service.decision_log.close)
+            lanes = LaneService(lane_store, service, sources=SHADOW_WEEKS)
+            lanes.ensure_learned_draft(RIYA_ID)  # a first run puts Riya's learned lane on the card, awaiting approval
+            app.state.gateway = service
+            app.state.lanes = lanes
+            token = resolved.kavach_admin_token
+            app.state.admin_token = token.get_secret_value() if token else None
+            tasks = [
+                asyncio.create_task(service.decision_log.run()),
+                asyncio.create_task(publish_state(service)),
+                *start_testnet_feed(resolved, service),
+            ]
+            stack.push_async_callback(_stop_tasks, tasks)
+            log.info(
+                "KAVACH ready: venue=%s principals=%d products=%d",
+                service.venue.name,
+                len(service.store.snapshot().principals),
+                len(service.store.snapshot().products),
+            )
             yield
-        finally:
-            for task in tasks:
-                task.cancel()
-            for task in tasks:
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
-            service.decision_log.close()
-            lane_store.close()
-            await service.venue.aclose()
 
     return lifespan
 
