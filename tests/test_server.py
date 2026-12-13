@@ -10,7 +10,7 @@ from pydantic import SecretStr
 from kavach.config import Settings
 from kavach.gateway.app import create_app
 from kavach.gateway.entities import EntityStore
-from kavach.server import build_state, choose_venue, make_lifespan, publish_state, token_map
+from kavach.server import build_state, choose_venue, make_lifespan, metrics_event, publish_state, token_map
 from kavach.sims.bots.test_bot import run
 from kavach.sims.catalog import default_catalog
 from kavach.sims.principals import DEMO_PRINCIPALS
@@ -83,4 +83,12 @@ async def test_state_and_metrics_are_published_every_tick(tmp_path):
             await task
         state = service.bus.recent("state")[-1].data
         assert {p["principal"] for p in state["principals"]} >= {"riya-7f2a", "agent-01"}
-        assert service.bus.recent("metrics")
+        assert "rate_limit" not in service.bus.recent("metrics")[-1].data  # a dry run spends no Delta budget
+
+
+async def test_metrics_carry_the_delta_budget_left_on_testnet():
+    venue = choose_venue(settings(delta_api_key=SecretStr("k"), delta_api_secret=SecretStr("s")))
+    service = type("S", (), {"venue": venue, "metrics": type("M", (), {"summary": lambda self: {"n": 0}})()})()
+    await venue.rest.limiter.acquire(5)  # one order's weight
+    assert metrics_event(service) == {"n": 0, "rate_limit": {"remaining": 19_995, "budget": 20_000}}
+    await venue.aclose()
