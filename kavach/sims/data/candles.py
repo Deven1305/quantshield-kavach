@@ -23,6 +23,8 @@ from kavach.config import get_settings
 from kavach.delta.rest import DeltaRest
 
 CRASH_CANDLES = Path(__file__).with_name("btc_oct2025_1m.parquet")
+# SHA-256 of the committed file: a test fails if the data ever changes silently.
+CRASH_CANDLES_SHA256 = "8b158d2737b648ee965be9bb537a088a775400e872470bdaf38aa79ea3292707"
 SYMBOLS = ("BTCUSD", "MARK:BTCUSD")
 WINDOW_START = int(datetime(2025, 10, 7, tzinfo=UTC).timestamp())
 WINDOW_END = int(datetime(2025, 10, 11, 6, tzinfo=UTC).timestamp())

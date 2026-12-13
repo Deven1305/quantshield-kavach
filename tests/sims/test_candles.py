@@ -1,11 +1,21 @@
 """The committed crash candles, and the fetcher that made them (unsigned, public, production market data only)."""
 
+import hashlib
+
 import httpx
 import pytest
 import respx
 
 from kavach.delta.rest import DeltaRest
-from kavach.sims.data.candles import WINDOW_END, WINDOW_START, fetch_candles, load_candles, write_parquet
+from kavach.sims.data.candles import (
+    CRASH_CANDLES,
+    CRASH_CANDLES_SHA256,
+    WINDOW_END,
+    WINDOW_START,
+    fetch_candles,
+    load_candles,
+    write_parquet,
+)
 
 PUBLIC = "https://api.india.delta.exchange"
 
@@ -47,3 +57,7 @@ async def test_the_fetcher_reads_unsigned_and_writes_parquet(tmp_path):
     path = tmp_path / "it's.parquet"  # a quote in the path must not break the COPY statement
     assert write_parquet(rows, path) == 1
     assert load_candles("BTCUSD", path)["close"].tolist() == [1.5]
+
+
+def test_the_committed_file_is_unchanged():
+    assert hashlib.sha256(CRASH_CANDLES.read_bytes()).hexdigest() == CRASH_CANDLES_SHA256
