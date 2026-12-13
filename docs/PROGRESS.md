@@ -4,7 +4,7 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 
 | Phase | Owner | Status |
 |---|---|---|
-| 0 Bootstrap and research | everyone | in progress |
+| 0 Bootstrap and research | everyone | done (tag `p0-bootstrap`) |
 | 1 Delta client | Shubham | not started |
 | 2 Gateway proxy and Cedar gate | Deven | not started |
 | 3 Risk state cache | Deven | not started |
@@ -19,19 +19,22 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 | 12 Dashboard | Dhruv | not started |
 | 13 Hardening, metrics, rehearsal | everyone | not started |
 
-## Phase 0: bootstrap and research (in progress)
+## Phase 0: bootstrap and research (done)
 
-Done
-- `docs/RESEARCH_LOG.md`: 54 facts checked against primary sources, each with its URL.
+- `docs/RESEARCH_LOG.md`: 56 facts checked against primary sources, each with its URL.
 - `docs/DELTA_API_NOTES.md`: every item that needed verification is confirmed or corrected.
 - `docs/DECISIONS.md`, `docs/ARCHITECTURE.md`, `docs/DEMO_SCRIPT.md`.
-
-In review (branch `chore/p0-bootstrap`)
-- uv project with pinned dependencies, package skeleton, testnet-only configuration, environment check, CI workflow.
+- uv project with exact-pinned dependencies, package skeleton, testnet-only configuration (`kavach/config.py`),
+  environment check, CI on every push and pull request (merged through PR #1).
+- Acceptance: `uv sync`, `uv run pytest -q` (74 passed) and ruff are green locally and in CI. `check_env` runs; it
+  reports "ready" once the Delta keys, Telegram and TOTP values are filled into `.env` by hand.
 
 ## How to run
 
-Filled in when the bootstrap pull request is merged.
+- Install: `uv sync`
+- Unit tests: `uv run pytest -q` (testnet tests: `uv run pytest -m testnet`, needs `.env` and a whitelisted Indian IP)
+- Lint: `uv run ruff check . && uv run ruff format --check .`
+- Environment check: `uv run python -m kavach.tools.check_env` (prints status only, never a value)
 
 ## Known gaps
 
