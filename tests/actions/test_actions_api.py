@@ -42,6 +42,8 @@ async def test_ladder_routes(tmp_path):
             assert blocked.status_code == 403 and blocked.json()["error"]["reasons"] == ["NOT_RISK_REDUCING"]
 
             assert (await client.post(mode, json={"mode": "NORMAL"}, headers=ADMIN)).status_code == 403  # needs TOTP
+            flatten = await client.post(mode, json={"mode": "L4_FLATTEN"}, headers=ADMIN)
+            assert flatten.status_code == 403  # forcing a flatten closes positions: the owner's TOTP, like close-all
             assert (await client.post(mode, json={"mode": "PANIC"}, headers=ADMIN)).status_code == 400
             assert (
                 await client.post("/kavach/keys/nobody/mode", json={"mode": "L3_RISK_REDUCING"}, headers=ADMIN)
