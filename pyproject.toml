@@ -50,10 +50,11 @@ select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "RUF"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["-m", "not testnet and not replay", "--strict-markers", "--import-mode=importlib"]
+addopts = ["-m", "not testnet and not replay and not bench", "--strict-markers", "--import-mode=importlib"]
 markers = [
     "testnet: talks to Delta India testnet (needs .env and a whitelisted Indian IP)",
     "replay: runs the offline replay venue scenarios",
+    "bench: latency benchmarks, run on demand on a quiet machine (uv run pytest -m bench)",
 ]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
