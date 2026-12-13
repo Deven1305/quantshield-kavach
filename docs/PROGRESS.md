@@ -11,11 +11,11 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 | 4 Lane learning, compiler, owner approval | Akshat | done (tag `p4-lanes`) |
 | 5 Drift watch | Akshat | done (tag `p5-watch`) |
 | 6 Ladder and actions | Deven | done (tag `p6-actions`); testnet acceptance still to run |
-| 7 Replay venue and scenario 1 | Shubham | not started |
-| 8 Agent scenario | Dhruv | not started |
-| 9 Marketplace mandate | Dhruv | not started |
-| 10 Herd radar | Akshat | not started |
-| 11 Alerts and 2FA | Dhruv | not started |
+| 7 Replay venue and scenario 1 | Shubham | done (tag `p7-replay`) |
+| 8 Agent scenario | Dhruv | done (tag `p8-agent`) |
+| 9 Marketplace mandate | Dhruv | done (tag `p9-marketplace`) |
+| 10 Herd radar | Akshat | done (tag `p10-herd`) |
+| 11 Alerts and 2FA | Dhruv | done (tag `p11-alerts`); Telegram needs a bot token in `.env` |
 | 12 Dashboard | Dhruv | not started |
 | 13 Hardening, metrics, rehearsal | everyone | not started |
 
@@ -107,6 +107,55 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
   `POST /kavach/keys/{key}/mode` (L4 needs your TOTP), and stop the server with an open post-only order: Delta should
   cancel it within the 15 s heartbeat TTL.
 
+## Phase 7: replay venue and scenario 1 (done)
+
+- `kavach/venue/replay_market.py`, `replay.py`, `replay_driver.py`: the real October 2025 mark price minute by minute,
+  modelled option prices (Black-76, scripted implied volatility, labelled), one simulated Delta account per venue
+  (slippage, margin, liquidation, a timeout window that fills but answers 504), and `KAVACH_VENUE=replay`, which runs
+  the whole stack on a replay clock (PR #9).
+- `kavach/sims/bots/riya_strangle.py`: Riya's strangle bot with the retry bug (resends at once, no backoff, no
+  client_order_id, books only OK replies).
+- Scenario 1 (`uv run python -m kavach.sims.scenarios.s1_crash`, under a minute, deterministic), each account Rs
+  2,55,000: drift alarm 02:20:39 IST, stress 02:22:37, L4 at the day-loss cap 02:41:51, all 31 resends at 02:45 refused;
+  Bot A is liquidated at 02:50:19 IST and loses Rs 71,811, Bot B loses Rs 16,478 (the Rs 15,000 cap plus the
+  flatten's slippage). With the guide's 21:15 timeout the duplicates are hedge shorts that gain in the fall: Bot A's
+  liquidation comes from its short strangle at the low (its venue had no margin left for the duplicates).
+- The dashboard starts it with `POST /kavach/scenarios/s1` and draws the A vs B chart from its `scenario` events.
+
+## Phase 8: agent scenario (done)
+
+- `kavach/agent/`: an MCP server with delta-exchange-mcp's tool names, every call through KAVACH as the agent's key; a
+  news tool that serves a fake exchange-insolvency post; a scripted agent that follows it.
+- On a live dry-run server over stdio: `set_product_leverage` 25x refused (`LEVERAGE_ABOVE_LANE`), the SOL short
+  refused (`SYMBOL_NOT_IN_LANE`, with `NOT_RISK_REDUCING`: the ladder had moved the key to L3), `close_all_positions`
+  held for the owner's 2FA, in 7 s, zero orders at the venue. Run it with `uv run python -m kavach.agent.scripted_agent`
+  (needs the server and `agent-01` in `KAVACH_CLIENT_KEYS`), or `POST /kavach/scenarios/s2` from the dashboard.
+
+## Phase 9: Marketplace mandate (done)
+
+- `kavach/marketplace/`: the mandate learned from the creator's 181 trades (BTC only, at most 3x, at most 625
+  contracts, holds of 2 to 8 hours) and a simulated copy engine that checks every creator order with the strategy as
+  principal.
+- Scenario 3 (`uv run python -m kavach.sims.scenarios.s3_marketplace`): the 20x PEPE short breaks the mandate
+  (`MANDATE_LEVERAGE`, `MANDATE_SYMBOL`; diff BTC to PEPE, 3x to 20x); copies pause in about 3 ms, open copies stay;
+  one subscriber exits (reduce_only closes), one follows with its 2FA, one stays paused.
+
+## Phase 10: herd radar (done)
+
+- `kavach/herd/patterns.py`: look-alikes of a tripped key (same archetype, cosine similarity of 0.8 or more on the last
+  two minutes of z-scored net delta and day P&L) get an L1 early warning and nothing more (PR #10).
+- In scenario 1, when Riya trips, all ten short-volatility keys of the 50-key fleet are warned (similarity 0.94 to
+  0.97); grid and trend keys are not.
+
+## Phase 11: alerts and 2FA (done)
+
+- `kavach/alerts/`: templates in English, Hindi and Hinglish for L1, L2, L3, L4 done, held for 2FA, mandate breach and
+  herd warning, using only the event's numbers; fed the deck's numbers the Hinglish L4 alert is slide 5's card word for
+  word. One alert per incident per key, on Telegram (Resume (2FA), Keep paused, Show report) or the console.
+- Resume needs the owner's TOTP: `POST /kavach/keys/{key}/resume` from the dashboard, or the code typed in the Telegram
+  chat after pressing Resume (only the configured chat is listened to).
+- To get alerts on a phone: put `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env` (and `ALERT_LANG`).
+
 ## How to run
 
 - Install: `uv sync`
@@ -116,6 +165,10 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 - Server: `uv run uvicorn kavach.server:app --port 8080` (`KAVACH_VENUE=dryrun` to stay offline)
 - Test bot against a running server: `uv run python -m kavach.sims.bots.test_bot --base-url http://127.0.0.1:8080`
 - Cedar latency benchmark: `uv run pytest -m bench -s` (on a quiet machine)
+- Scenarios: `uv run python -m kavach.sims.scenarios.s1_crash`, `uv run python -m kavach.agent.scripted_agent`
+  (with the server running), `uv run python -m kavach.sims.scenarios.s3_marketplace`; the full replay test:
+  `uv run pytest -m replay`
+- Replay server: `KAVACH_VENUE=replay uv run uvicorn kavach.server:app --port 8080` (REPLAY_SPEED sets the pace)
 - Lane card without a server: `uv run python -m kavach.lanes.cli learn --key riya-7f2a`
 - Drift watch: `GET /kavach/watch` (status and latest readings), `GET /kavach/watch/{key}/history`; offline stress
   report: `uv run python -m kavach.watch.run`; calibration: `uv run python -m kavach.tools.calibration --replot`
