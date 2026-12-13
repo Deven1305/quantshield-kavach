@@ -154,11 +154,21 @@ def state_event(service: GatewayService) -> dict[str, Any]:
     return {"principals": [service.state.snapshot(p).summary() for p in service.store.snapshot().principals]}
 
 
+def metrics_event(service: GatewayService) -> dict[str, Any]:
+    """Timings and counters, and on testnet the Delta weight budget left in this 5-minute window (as KAVACH counts
+    it: every signed call goes through the limiter) for the ribbon."""
+    data = service.metrics.summary()
+    if isinstance(service.venue, DeltaTestnetVenue):
+        limiter = service.venue.rest.limiter
+        data["rate_limit"] = {"remaining": limiter.remaining, "budget": limiter.budget}
+    return data
+
+
 async def publish_state(service: GatewayService, interval: float = STATE_PUBLISH_SECONDS) -> None:
     while True:
         await asyncio.sleep(interval)
         service.bus.publish("state", state_event(service))
-        service.bus.publish("metrics", service.metrics.summary())
+        service.bus.publish("metrics", metrics_event(service))
 
 
 def start_testnet_feed(settings: Settings, service: GatewayService) -> list[asyncio.Task[None]]:
