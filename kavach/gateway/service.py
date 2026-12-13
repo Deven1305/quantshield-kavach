@@ -158,11 +158,14 @@ class GatewayService:
         if action in RISK_REDUCING_ACTIONS:
             risk_reducing = True
         elif action in ORDER_ACTIONS:
-            risk_reducing = risk.is_risk_reducing(
-                symbol=product.symbol, side=side, size=size, reduce_only=_truthy(order.get("reduce_only")), state=state
-            )
+            risk_reducing = risk.is_risk_reducing(product=product, side=side, size=size, state=state)
         else:
             risk_reducing = False
+        projected = (
+            risk.projected_abs_net_delta_milli(product=product, side=side, size=size, state=state)
+            if action in ORDER_ACTIONS
+            else 0
+        )
         if action == "SetLeverage":
             lev = leverage_x100(order.get("leverage"))
         else:
@@ -185,22 +188,39 @@ class GatewayService:
             in_lane_hours=not lane.active_hours_ist or hour in lane.active_hours_ist,
             pace_1m=state.pace_1m + extra_pace + (1 if action in ORDER_ACTIONS else 0),
             throttle_exceeded=throttled,
-            abs_net_delta_after_milli=risk.projected_abs_net_delta_milli(
-                symbol=product.symbol, side=side, size=size, state=state
-            )
-            if action in ORDER_ACTIONS
-            else 0,
+            # Unknown delta counts as 0 here only off-line (dry run); with a live or replay feed the
+            # caller fails safe instead (see unassessable()).
+            abs_net_delta_after_milli=projected if projected is not None else 0,
             day_loss_inr=max(0, -state.day_pnl_inr),
             owner_2fa_ok=owner_2fa_ok,
         )
 
+    @staticmethod
+    def unassessable(action: str, product: Product, state: StateSnapshot) -> bool:
+        """True when the gate cannot judge the risk of a risk-increasing action: the feed is stale, or (with a live
+        or replay feed) the delta of the portfolio or of this product is unknown. Close-all does not depend on state
+        and keeps its own 2FA hold, so it is not affected."""
+        if action not in (*ORDER_ACTIONS, "SetLeverage"):
+            return False
+        if state.stale:
+            return True
+        return state.strict and action in ORDER_ACTIONS and not risk.can_assess(product=product, state=state)
+
     def _decide(
-        self, principal: PrincipalRecord, action: str, product: Product, build: Callable[[], OrderContext]
+        self,
+        principal: PrincipalRecord,
+        action: str,
+        product: Product,
+        build: Callable[[], OrderContext],
+        *,
+        unassessable: bool = False,
     ) -> tuple[Decision, OrderContext]:
         start = time.perf_counter()
         ctx = OrderContext(risk_reducing=action in RISK_REDUCING_ACTIONS)
         try:
             ctx = build()
+            if unassessable and not ctx.risk_reducing:
+                return fail_safe_decision(ctx, lane_version=principal.lane_version, lane_mode=principal.lane_mode), ctx
             decision = self.engine.decide(self.store.snapshot(), principal.id, action, product.symbol, ctx)
         except BadRequest:
             raise
@@ -263,15 +283,29 @@ class GatewayService:
         return row
 
     def _after_upstream(
-        self, principal_id: str, action: str, product: Product, ctx: OrderContext, reply: VenueReply
+        self,
+        principal_id: str,
+        action: str,
+        product: Product,
+        ctx: OrderContext,
+        reply: VenueReply,
+        order: Mapping[str, Any],
     ) -> None:
         if not reply.ok:
+            self.state.record_error(principal_id)  # feeds the error-rate telemetry
             return
         result = reply.result
         if action == "PlaceOrder" and isinstance(result, dict) and "id" in result:
             self.state.record_accepted(principal_id, str(result["id"]))
         elif action == "SetLeverage":
             self.state.set_leverage(principal_id, product.symbol, ctx.leverage_x100)
+        elif action == "CancelOrder":
+            self.state.record_cancel(principal_id)
+            if order.get("id") is not None:
+                self.state.record_closed(str(order["id"]))
+        elif action == "CancelAll":
+            self.state.record_cancel(principal_id)
+            self.state.close_all_orders(principal_id)
 
     # ------------------------------------------------------------------ order-path actions
 
@@ -310,6 +344,7 @@ class GatewayService:
             action,
             product,
             lambda: self.build_context(principal, product, action, order, snapshot, owner_2fa_ok=owner_2fa_ok),
+            unassessable=self.unassessable(action, product, snapshot),
         )
         if action in ORDER_ACTIONS:
             self.state.record_sent(principal_id)
@@ -319,7 +354,7 @@ class GatewayService:
             upstream_started = time.perf_counter()
             reply = await self.venue.forward(method, path, body=dict(order))
             upstream_ms = (time.perf_counter() - upstream_started) * 1000
-            self._after_upstream(principal_id, action, product, ctx, reply)
+            self._after_upstream(principal_id, action, product, ctx, reply, order)
             result = GatewayResult(reply.status_code, reply.payload, decision)
         elif decision.hold_for_2fa:
             approval = self.approvals.create(principal_id, action, product.symbol, dict(order))
@@ -408,6 +443,7 @@ class GatewayService:
                 lambda order=order, index=index: self.build_context(
                     principal, product, "PlaceOrder", order, snapshot, extra_pace=index
                 ),
+                unassessable=self.unassessable("PlaceOrder", product, snapshot),
             )
             checked.append((decision, ctx, order))
             self.state.record_sent(principal_id)
