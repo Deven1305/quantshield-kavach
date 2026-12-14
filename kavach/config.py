@@ -88,7 +88,8 @@ class Settings(BaseSettings):
     # Owner actions on the dashboard (approvals, resume, scenarios); without it those routes stay disabled.
     kavach_admin_token: SecretStr | None = None
     # auto = testnet when Delta keys are set, otherwise the offline dry-run venue that never trades.
-    kavach_venue: Literal["auto", "testnet", "dryrun", "replay"] = "auto"
+    # paper = a simulated account filled on Delta India's live public prices (no keys; unsigned reads only).
+    kavach_venue: Literal["auto", "testnet", "paper", "dryrun", "replay"] = "auto"
     kavach_db_path: str = "data/kavach.duckdb"
     # With a live feed, state older than this makes risk-increasing orders fail safe.
     kavach_stale_after_seconds: float = 3.0
