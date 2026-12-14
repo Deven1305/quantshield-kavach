@@ -1,5 +1,6 @@
 """Alerts from templates, in English, Hindi or Hinglish. Every number in an alert comes from the event dict it is
-rendered from (CLAUDE.md rule 4), never from a model: a template that asks for a field the event lacks fails loudly.
+rendered from (the numbers-from-the-log rule), never from a model: a template that asks for a field the event lacks
+fails loudly.
 """
 
 from __future__ import annotations

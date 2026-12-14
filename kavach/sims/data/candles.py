@@ -1,7 +1,7 @@
 """The October 2025 crash as 1-minute candles, fetched once from Delta India's public candle endpoint.
 
-Production is used only for this unsigned public GET of market data (CLAUDE.md rule 1). The result is committed as one
-Parquet file, so the stress detector, its tests and the replay venue never need the network.
+Production is used only for this unsigned public GET of market data (the testnet-only rule). The result is committed
+as one Parquet file, so the stress detector, its tests and the replay venue never need the network.
 
     uv run python -m kavach.sims.data.candles      # refetch and rewrite CRASH_CANDLES (prints row counts)
 

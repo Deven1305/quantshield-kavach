@@ -1,7 +1,7 @@
 """Per-key telemetry once a second: the vector the drift watch forecasts and scores.
 
-Every value comes from the risk state cache or from the gateway's own decision events, never from a model (CLAUDE.md
-rule 4), so an alert can always say exactly what moved. A ring buffer keeps about two hours per key.
+Every value comes from the risk state cache or from the gateway's own decision events, never from a model (the
+numbers-from-the-log rule), so an alert can always say exactly what moved. A ring buffer keeps about two hours per key.
 """
 
 from __future__ import annotations

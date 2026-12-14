@@ -2,7 +2,7 @@
 
 It runs inside the server process (``kavach/server.py`` starts it), outside the gateway package: it reads the state
 cache and the gateway's decision events and publishes ``watch`` events. It never decides an order; the ladder turns
-its events into lane modes that the gate reads (CLAUDE.md rule 3).
+its events into lane modes that the gate reads (no model in the order path).
 
 Each tick is scored against the forecast issued on an earlier tick, never against one that saw the value. The EWMA
 forecasts every tick; Toto, when it runs, forecasts every few ticks for the next several, off the event loop, and its
