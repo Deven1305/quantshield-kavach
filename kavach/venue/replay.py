@@ -277,7 +277,9 @@ class ReplayVenue:
             if self.liquidated:
                 break
             product = self._by_symbol[order["product_symbol"]]
-            mark = self.market.mark(product.symbol, t) or 0.0
+            mark = self.market.mark(product.symbol, t)
+            if mark is None:  # no price for it yet (a live feed that has not sent this symbol): it keeps resting
+                continue
             limit = float(order["limit_price"])
             if (order["side"] == "buy" and mark <= limit) or (order["side"] == "sell" and mark >= limit):
                 del self.open_orders[order_id]
