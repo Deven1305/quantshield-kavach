@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from kavach.delta.models import Product
+from kavach.delta.models import FUTURES, PERPETUAL, Product
 from kavach.gateway import reasons as R
 from kavach.gateway.approvals import ApprovalBook, verify_totp
 from kavach.gateway.bus import EventBus
@@ -37,6 +37,10 @@ DEFAULT_LEVERAGE_X100 = 100
 DECISION_BUDGET_MS = 50.0
 MAX_BATCH = 50
 ORDER_ACTIONS = frozenset({"PlaceOrder", "EditOrder"})
+# The price collar: a limit at most 2% through the mark. Delta's own band is about 5% each side of the mark (from
+# the ticker's price_band), so this catches a typo'd price Delta would still accept. Options are not collared.
+DEFAULT_COLLAR_BPS = 200
+COLLARED_KINDS = frozenset({PERPETUAL, FUTURES})
 
 
 class BadRequest(ValueError):
@@ -75,6 +79,19 @@ def whole_number(body: Mapping[str, Any], name: str, default: int = 0) -> int:
     return int(number)
 
 
+def price_through_mark_bps(side: str, order: Mapping[str, Any], mark: Decimal | None) -> int:
+    """How far a limit price sits through the mark, in basis points: a buy above it or a sell below it. 0 for a
+    passive price, a market order, an unknown mark, or a price that is not a number (Delta rejects those itself)."""
+    if mark is None or mark <= 0 or order.get("order_type") == "market_order" or order.get("limit_price") is None:
+        return 0
+    try:
+        price = Decimal(str(order["limit_price"]))
+    except (InvalidOperation, ValueError):
+        return 0
+    through = price - mark if side == "buy" else mark - price if side == "sell" else Decimal(0)
+    return max(0, int(through * 10_000 / mark))
+
+
 def leverage_x100(value: Any) -> int:
     try:
         number = Decimal(str(value))
@@ -102,6 +119,7 @@ class GatewayService:
         approvals: ApprovalBook,
         tokens: Mapping[str, str],
         totp_secret: str | None = None,
+        collar_bps: int = DEFAULT_COLLAR_BPS,
         budget_ms: float = DECISION_BUDGET_MS,
         throttle: ThrottleCheck | None = None,
         clock: Callable[[], float] = time.time,
@@ -116,6 +134,7 @@ class GatewayService:
         self.approvals = approvals
         self._tokens = dict(tokens)  # token -> principal
         self._totp_secret = totp_secret
+        self.collar_bps = collar_bps
         self._budget_ms = budget_ms
         self.throttle = throttle
         self._clock = clock
@@ -170,6 +189,7 @@ class GatewayService:
             lev = leverage_x100(order.get("leverage"))
         else:
             lev = state.leverage_x100.get(product.symbol, DEFAULT_LEVERAGE_X100)
+        collar = self.collar_bps if action in ORDER_ACTIONS and product.contract_type in COLLARED_KINDS else 0
         hour = datetime.fromtimestamp(self._clock(), IST).hour
         throttled = bool(
             self.throttle
@@ -193,6 +213,8 @@ class GatewayService:
             abs_net_delta_after_milli=projected if projected is not None else 0,
             day_loss_inr=max(0, -state.day_pnl_inr),
             owner_2fa_ok=owner_2fa_ok,
+            price_dev_bps=price_through_mark_bps(side, order, state.market.mark(product.symbol)) if collar else 0,
+            collar_bps=collar,
         )
 
     @staticmethod

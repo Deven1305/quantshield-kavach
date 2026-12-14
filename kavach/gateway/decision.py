@@ -27,7 +27,8 @@ class PolicyError(RuntimeError):
 
 @dataclass(frozen=True)
 class OrderContext:
-    """The Cedar context. Integers and booleans only: contracts, leverage x100, milli-BTC, rupees, orders/min."""
+    """The Cedar context. Integers and booleans only: contracts, leverage x100, milli-BTC, rupees, orders/min,
+    basis points."""
 
     size: int = 0
     leverage_x100: int = 100
@@ -41,6 +42,8 @@ class OrderContext:
     abs_net_delta_after_milli: int = 0
     day_loss_inr: int = 0
     owner_2fa_ok: bool = False
+    price_dev_bps: int = 0
+    collar_bps: int = 0
 
     def as_cedar(self) -> dict[str, object]:
         """Check every field has the exact Cedar type; a float or Decimal here would make Cedar answer NoDecision."""

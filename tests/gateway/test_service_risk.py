@@ -110,3 +110,38 @@ async def test_cancels_and_upstream_errors_are_counted():
     assert state.open_orders == 0 and state.cancel_ratio > 0
     await service.cancel_order(RIYA_ID, {"id": 999999, "product_id": BTCUSD.id})  # the venue answers 400
     assert service.state.snapshot(RIYA_ID).error_rate > 0
+
+
+@pytest.mark.parametrize(
+    ("side", "price", "expected"),
+    [
+        ("buy", "120000", 0),  # at the mark
+        ("buy", "123600", 300),  # 3% above the mark: through it
+        ("buy", "110000", 0),  # passive: below the mark
+        ("sell", "116400", 300),  # 3% below the mark: through it
+        ("sell", "130000", 0),  # passive: above the mark
+        ("buy", "not-a-price", 0),
+    ],
+)
+def test_how_far_a_limit_sits_through_the_mark(side, price, expected):
+    from kavach.gateway.service import price_through_mark_bps
+
+    order = {"order_type": "limit_order", "limit_price": price}
+    assert price_through_mark_bps(side, order, Decimal("120000")) == expected
+    assert price_through_mark_bps(side, {"order_type": "market_order"}, Decimal("120000")) == 0
+    assert price_through_mark_bps(side, order, None) == 0  # no mark: nothing to measure against
+
+
+async def test_the_collar_refuses_a_typod_price_on_a_perpetual_only():
+    service, _ = make()
+    fleet = "fleet"
+    typo = {"product_symbol": "BTCUSD", "size": 1, "side": "buy", "order_type": "limit_order", "limit_price": "123600"}
+    assert reasons(await service.place_order(fleet, typo)) == [R.PRICE_OUTSIDE_COLLAR]
+    near = {**typo, "limit_price": "121000"}  # 0.8% through: inside the 2% collar
+    assert reasons(await service.place_order(fleet, near)) == []
+    far_passive = {**typo, "limit_price": "60000"}  # 50% below a buy: it only rests
+    assert reasons(await service.place_order(fleet, far_passive)) == []
+    service.collar_bps = 0  # the owner can turn it off
+    assert reasons(await service.place_order(fleet, typo)) == []
+    option = {**SHORT_PUT, "limit_price": "100"}  # far under the option's mark: options are not collared
+    assert reasons(await service.place_order(RIYA_ID, option)) == []
