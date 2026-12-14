@@ -91,6 +91,9 @@ class Settings(BaseSettings):
     # paper = a simulated account filled on Delta India's live public prices (no keys; unsigned reads only).
     kavach_venue: Literal["auto", "testnet", "paper", "dryrun", "replay"] = "auto"
     kavach_db_path: str = "data/kavach.duckdb"
+    # Price collar: refuse a limit price more than this many basis points through the mark (perpetuals and futures;
+    # 0 turns it off). Delta's own band is about 500 bps each side, so 200 catches a typo'd price Delta would accept.
+    kavach_price_collar_bps: int = Field(default=200, ge=0, le=5_000)
     # With a live feed, state older than this makes risk-increasing orders fail safe.
     kavach_stale_after_seconds: float = 3.0
 

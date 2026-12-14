@@ -142,6 +142,7 @@ async def build_service(
         tokens=token_map(settings),
         throttle=throttles.exceeded if throttles is not None else None,
         totp_secret=settings.totp_secret.get_secret_value() if settings.totp_secret else None,
+        collar_bps=settings.kavach_price_collar_bps,
         clock=clock,
     )
 

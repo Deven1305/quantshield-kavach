@@ -47,6 +47,7 @@ OPTIONAL_VARIABLES = (
     "forecaster",
     "kavach_watch_alpha",
     "kavach_watch_method",
+    "kavach_price_collar_bps",
 )
 
 # The template ships tokens like "change-me-1"; they work locally but must be replaced before the demo.
