@@ -67,6 +67,7 @@ async def test_console_on_a_dry_run_server(tmp_path):
             assert (await client.get("/kavach/console/status")).status_code == 401  # owner only
             status = (await client.get("/kavach/console/status", headers=ADMIN)).json()
             assert status["venue"] == "dry-run" and status["prices"] is None and status["owner_2fa"] is False
+            assert status["collar_bps"] == 200
             assert (await client.get("/kavach/market", headers=ADMIN)).json()["quotes"] == []
             assert (await client.get("/kavach/account", headers=ADMIN)).json() == {
                 "venue": "dry-run",
