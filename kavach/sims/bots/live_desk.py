@@ -37,6 +37,7 @@ MAX_POSITION = 12
 MAX_OPEN_PER_SYMBOL = 3
 LOOP_BURST = 45  # with the desk's own flow this crosses a 60-a-minute pace limit, so the tail of the loop is refused
 MISTAKES = ("fat_finger", "wrong_market", "price_typo", "leverage_jump", "retry_loop")
+RESTRICTED = frozenset({"L3_RISK_REDUCING", "L4_FLATTEN", "FROZEN_2FA"})
 MISTAKE_LABELS = {
     "fat_finger": "Fat-finger size",
     "wrong_market": "Order on a market outside the lane",
@@ -53,6 +54,7 @@ class DeskStats:
     refused: int = 0
     held: int = 0
     venue_errors: int = 0
+    paused_steps: int = 0
     mistakes: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -85,6 +87,7 @@ class LiveDesk:
         self._next_mistake = itertools.cycle(MISTAKES)
         self.stats = DeskStats()
         self.started_at: float | None = None
+        self._last_mistake = clock()
         self.task: asyncio.Task[None] | None = None
 
     # ------------------------------------------------------------------ helpers
@@ -124,19 +127,17 @@ class LiveDesk:
             self._open[symbol].append(int(order["id"]))
         return result
 
-    async def _cancel(self, symbol: str, order_id: int) -> None:
-        product = self._product(symbol)
-        body = {"id": order_id, "product_id": product.id if product else None}
-        await self._service.cancel_order(self.principal, body)
-
     # ------------------------------------------------------------------ normal flow
 
     async def quote_once(self, symbol: str) -> None:
         product, mark = self._product(symbol), self._mark(symbol)
         if product is None or mark is None:
             return
-        while len(self._open[symbol]) >= MAX_OPEN_PER_SYMBOL:
-            await self._cancel(symbol, self._open[symbol].popleft())
+        if len(self._open[symbol]) >= MAX_OPEN_PER_SYMBOL:
+            # one cancel-all for the symbol rather than single cancels: a resting quote may have filled meanwhile,
+            # and cancelling it by id would only earn an "order not open" from the venue
+            await self._service.cancel_all(self.principal, {"product_id": product.id})
+            self._open[symbol].clear()
         position = self._position(symbol)
         side = "sell" if position > MAX_POSITION // 2 else "buy" if position < -MAX_POSITION // 2 else None
         side = side or self._rng.choice(("buy", "sell"))
@@ -212,18 +213,30 @@ class LiveDesk:
 
     # ------------------------------------------------------------------ the loop
 
+    def restricted(self) -> bool:
+        """The ladder holds the key (L3, L4 or frozen): a well-behaved bot stops adding risk until the owner resumes
+        it, instead of hammering the gate with orders it knows will be refused."""
+        record = self._service.store.principal(self.principal)
+        return record is not None and record.lane_mode in RESTRICTED
+
+    async def step(self, n: int) -> None:
+        """One beat of the desk: a quote, every third beat a market order, and the timed mistake if asked for."""
+        if self.restricted():
+            self.stats.paused_steps += 1
+            return
+        symbol = self.symbols[n % len(self.symbols)]
+        await self.quote_once(symbol)
+        if n % 3 == 2:
+            await self.take_once(symbol)
+        if self.mistakes and self._clock() - self._last_mistake >= self._mistake_every:
+            self._last_mistake = self._clock()
+            await self.mistake_once()
+
     async def run(self) -> None:
-        self.started_at = self._clock()
-        last_mistake = self._clock()
-        for step in itertools.count():
-            symbol = self.symbols[step % len(self.symbols)]
+        self.started_at = self._last_mistake = self._clock()
+        for n in itertools.count():
             try:
-                await self.quote_once(symbol)
-                if step % 3 == 2:
-                    await self.take_once(symbol)
-                if self.mistakes and self._clock() - last_mistake >= self._mistake_every:
-                    last_mistake = self._clock()
-                    await self.mistake_once()
+                await self.step(n)
             except asyncio.CancelledError:
                 raise
             except Exception:  # a desk that crashed would only go quiet; log it and keep quoting
@@ -262,6 +275,7 @@ class LiveDesk:
             "refused": self.stats.refused,
             "held": self.stats.held,
             "venue_errors": self.stats.venue_errors,
+            "paused": self.restricted(),
             "recent_mistakes": self.stats.mistakes[:8],
             "positions": {s: self._position(s) for s in self.symbols},
         }
