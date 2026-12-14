@@ -10,7 +10,15 @@ from pydantic import SecretStr
 from kavach.config import Settings
 from kavach.gateway.app import create_app
 from kavach.gateway.entities import EntityStore
-from kavach.server import build_state, choose_venue, make_lifespan, metrics_event, publish_state, token_map
+from kavach.server import (
+    build_service,
+    build_state,
+    choose_venue,
+    make_lifespan,
+    metrics_event,
+    publish_state,
+    token_map,
+)
 from kavach.sims.bots.test_bot import run
 from kavach.sims.catalog import default_catalog
 from kavach.sims.principals import DEMO_PRINCIPALS
@@ -92,3 +100,9 @@ async def test_metrics_carry_the_delta_budget_left_on_testnet():
     await venue.rest.limiter.acquire(5)  # one order's weight
     assert metrics_event(service) == {"n": 0, "rate_limit": {"remaining": 19_995, "budget": 20_000}}
     await venue.aclose()
+
+
+async def test_the_price_collar_comes_from_settings(tmp_path):
+    service = await build_service(settings(kavach_price_collar_bps=50), db=tmp_path / "k.duckdb")
+    service.decision_log.close()
+    assert service.collar_bps == 50
