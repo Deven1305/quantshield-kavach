@@ -28,6 +28,7 @@ from typing import Any
 from kavach.delta.models import Product, round_to_tick
 from kavach.gateway.service import GatewayResult, GatewayService
 from kavach.sims.principals import FLEET_ID
+from kavach.state import risk
 
 log = logging.getLogger("kavach.desk")
 
@@ -103,6 +104,16 @@ class LiveDesk:
         pos = snap.positions.get(symbol)
         return pos.size if pos is not None else 0
 
+    def _adding_side(self, product: Product, size: int) -> str | None:
+        """A side on which this order adds risk, by the gate's own rule. An order that shrinks the position or the
+        absolute net delta passes every lane limit by design (so a bot can always get out), so a mistake sent on such a
+        side would rightly pass; None when both sides would reduce risk."""
+        snapshot = self._service.state.snapshot(self.principal)
+        for side in ("buy", "sell"):
+            if not risk.is_risk_reducing(product=product, side=side, size=size, state=snapshot):
+                return side
+        return None
+
     def _coid(self) -> str:
         return f"desk-{self._run_id}-{next(self._ids)}"  # at most 32 characters, unique per run
 
@@ -170,33 +181,52 @@ class LiveDesk:
 
     async def mistake_once(self, kind: str | None = None) -> dict[str, Any]:
         kind = kind or next(self._next_mistake)
-        symbol = self.symbols[0]
-        product, mark = self._product(symbol), self._mark(symbol)
         outcome: dict[str, Any] = {"kind": kind, "label": MISTAKE_LABELS[kind], "ts": self._clock()}
-        if product is None or mark is None:
-            return outcome | {"skipped": "no live price yet"}
-        far_buy = round_to_tick(product, mark * Decimal("0.7"), side="buy")
+        # the first of the desk's markets where the mistake adds risk (see _adding_side)
+        choice = next(
+            (
+                (symbol, product, mark, side)
+                for symbol in self.symbols
+                if (product := self._product(symbol)) is not None
+                and (mark := self._mark(symbol)) is not None
+                and (side := self._adding_side(product, 1)) is not None
+            ),
+            None,
+        )
+        if choice is None:
+            return outcome | {"skipped": "no live price yet, or every order would reduce risk"}
+        symbol, product, mark, side = choice
+        far = round_to_tick(product, mark * (Decimal("0.7") if side == "buy" else Decimal("1.3")), side=side)
         if kind == "fat_finger":
             lane = self._service.store.principal(self.principal)
             size = (lane.lane.max_size if lane else 500) * 10
-            body = {"product_symbol": symbol, "side": "buy", "size": size, "order_type": "limit_order",
-                    "limit_price": far_buy, "post_only": True}  # fmt: skip
+            body = {"product_symbol": symbol, "side": side, "size": size, "order_type": "limit_order",
+                    "limit_price": far, "post_only": True}  # fmt: skip
             result = await self._send(body)
         elif kind == "wrong_market":
-            other = next((p.symbol for p in self._service.store.snapshot().products.values()
-                          if p.is_perpetual and p.underlying not in ("BTC", "ETH")), "SOLUSD")  # fmt: skip
-            result = await self._send({"product_symbol": other, "side": "buy", "size": 1, "order_type": "market_order"})
+            lane = self._service.store.principal(self.principal)
+            allowed = set(lane.lane.allowed_underlyings) if lane else {"BTC", "ETH"}
+            other = next(
+                (p for p in self._service.store.snapshot().products.values()
+                 if p.is_perpetual and p.underlying not in allowed and self._adding_side(p, 1)),
+                None,
+            )  # fmt: skip
+            if other is None:
+                return outcome | {"skipped": "no market outside the lane"}
+            body = {"product_symbol": other.symbol, "side": self._adding_side(other, 1), "size": 1,
+                    "order_type": "market_order"}  # fmt: skip
+            result = await self._send(body)
         elif kind == "price_typo":
-            typo = round_to_tick(product, mark * Decimal("1.03"), side="buy")
-            body = {"product_symbol": symbol, "side": "buy", "size": 1, "order_type": "limit_order",
+            typo = round_to_tick(product, mark * (Decimal("1.03") if side == "buy" else Decimal("0.97")), side=side)
+            body = {"product_symbol": symbol, "side": side, "size": 1, "order_type": "limit_order",
                     "limit_price": typo}  # fmt: skip
             result = await self._send(body)
         elif kind == "leverage_jump":
             result = await self._service.set_leverage(self.principal, product.id, {"leverage": "50"})
             self._count(result)
         else:  # retry_loop: the same passive order again and again, as a bot stuck in a retry loop sends it
-            again = {"product_symbol": symbol, "side": "buy", "size": 1, "order_type": "limit_order",
-                     "limit_price": far_buy, "post_only": True}  # fmt: skip
+            again = {"product_symbol": symbol, "side": side, "size": 1, "order_type": "limit_order",
+                     "limit_price": far, "post_only": True}  # fmt: skip
             results = [await self._send(again) for _ in range(LOOP_BURST)]
             refused = [r for r in results if r.status_code == 403]
             result = refused[0] if refused else results[-1]

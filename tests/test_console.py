@@ -5,6 +5,7 @@ and candles answer in the shapes Delta India sent on 14 Dec 2026.
 """
 
 import asyncio
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -140,6 +141,10 @@ async def test_the_sample_desk_trades_through_the_gate_and_stops_clean(tmp_path)
             assert bad.status_code == 400
             leverage = (await client.post("/kavach/desk/mistake", json={"kind": "leverage_jump"}, headers=ADMIN)).json()
             assert leverage["status"] == 403 and leverage["reasons"] == ["LEVERAGE_ABOVE_LANE"]
+            # with a short position a buy would reduce risk and pass any limit: the typo must sell into the book
+            app.state.gateway.state.set_position("fleet", "BTCUSD", -2, Decimal("46900"))
+            typo = await desk.mistake_once("price_typo")
+            assert typo["status"] == 403 and typo["reasons"] == ["PRICE_OUTSIDE_COLLAR"], typo
             for kind, reason in (("fat_finger", "SIZE_ABOVE_LANE"), ("wrong_market", "SYMBOL_NOT_IN_LANE")):
                 outcome = await desk.mistake_once(kind)
                 assert outcome["status"] == 403 and reason in outcome["reasons"], outcome
