@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { type BusEvent, getJSON, isScenarioEvent, postJSON, subscribe } from "./api";
 import { AgentPanel } from "./components/AgentPanel";
+import { AlertsPanel } from "./components/AlertsPanel";
 import { DecisionFeed } from "./components/DecisionFeed";
 import { DriftPanel } from "./components/DriftPanel";
 import { Header } from "./components/Header";
 import { KpiRow } from "./components/KpiRow";
 import { LadderPanel } from "./components/LadderPanel";
 import { LaneCard } from "./components/LaneCard";
+import { MarketplacePanel } from "./components/MarketplacePanel";
 import { ScenarioOne } from "./components/ScenarioOne";
 import { initialState, reduce } from "./store";
 
@@ -107,6 +109,7 @@ export default function App() {
   );
   const startS1 = useCallback(() => void start("s1"), [start]);
   const startS2 = useCallback(() => void start("s2"), [start]);
+  const startS3 = useCallback(() => void start("s3"), [start]);
   const stop = useCallback(async () => {
     const r = await postJSON("/kavach/scenarios/s1/stop", {});
     setToast(r.status === 202 ? "Stopping the replay at its next minute" : "The replay was not running");
@@ -143,8 +146,10 @@ export default function App() {
             <LaneCard />
           </div>
           <div className="col-span-12 flex min-w-0 flex-col gap-4 xl:col-span-4">
+            <AlertsPanel alerts={state.alerts} />
             <LadderPanel modes={modes} />
             <div ref={refs.s2} className="scroll-mt-24"><AgentPanel s2={state.s2} approvals={approvals} decisions={state.decisions} focus={focus === "s2"} onStart={startS2} /></div>
+            <div ref={refs.s3} className="scroll-mt-24"><MarketplacePanel s3={state.s3} focus={focus === "s3"} onStart={startS3} /></div>
           </div>
         </div>
       </main>
