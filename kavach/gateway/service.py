@@ -291,6 +291,10 @@ class GatewayService:
             "venue": self.venue.name,
             "upstream_status": reply.status_code if reply is not None else None,
             "risk_reducing": ctx.risk_reducing,
+            # for the dashboard's explanation of a collar refusal (the decision log keeps its own columns)
+            "limit_price": order.get("limit_price"),
+            "price_dev_bps": ctx.price_dev_bps,
+            "collar_bps": ctx.collar_bps,
         }
         self.decision_log.record(row)
         self.bus.publish("decision", row)

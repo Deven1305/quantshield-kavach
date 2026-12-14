@@ -137,6 +137,8 @@ async def test_the_collar_refuses_a_typod_price_on_a_perpetual_only():
     fleet = "fleet"
     typo = {"product_symbol": "BTCUSD", "size": 1, "side": "buy", "order_type": "limit_order", "limit_price": "123600"}
     assert reasons(await service.place_order(fleet, typo)) == [R.PRICE_OUTSIDE_COLLAR]
+    row = service.bus.recent("decision", limit=1)[0].data
+    assert (row["limit_price"], row["price_dev_bps"], row["collar_bps"]) == ("123600", 300, 200)  # shown on the console
     near = {**typo, "limit_price": "121000"}  # 0.8% through: inside the 2% collar
     assert reasons(await service.place_order(fleet, near)) == []
     far_passive = {**typo, "limit_price": "60000"}  # 50% below a buy: it only rests
