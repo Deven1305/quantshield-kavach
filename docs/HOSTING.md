@@ -3,8 +3,8 @@
 The submission needs a link judges can open and use straight away. KAVACH runs as two processes behind one public
 address:
 - the **server** (`uvicorn`, port 8080), which signs and sends to Delta;
-- the **web app** (`npm run start`, port 4173), which serves the built console and proxies `/kavach` and `/v2` to the
-  server. It adds the admin token on its side, so the browser never sees it.
+- the **web app** (`npm run start`, on 127.0.0.1:4173 and never the local network), which serves the built console
+  and proxies `/kavach` and `/v2` to the server. It adds the admin token on its side, so the browser never sees it.
 
 Delta accepts API keys only from **whitelisted Indian IP addresses**. The server must therefore run on a machine whose
 public IP is on the key: your laptop at home or at the venue, or a cloud VM in India.
@@ -23,7 +23,7 @@ public IP is on the key: your laptop at home or at the venue, or a cloud VM in I
    ```
 4. Install Cloudflare's tunnel client once (`winget install --id Cloudflare.cloudflared`), then open a tunnel:
    ```powershell
-   cloudflared tunnel --url http://localhost:4173
+   cloudflared tunnel --url http://127.0.0.1:4173
    ```
    It prints an `https://<random-words>.trycloudflare.com` address: that is the live link.
 
@@ -38,7 +38,7 @@ Use any provider's Mumbai or Hyderabad region (AWS ap-south-1, Google asia-south
 1. Give it a static public IP and add that IP to your Delta API keys.
 2. Install Python 3.12 with uv, and Node 20.19 or newer. Clone the repository and create `.env` as in option A.
 3. Run the server and `npm run start` as services (systemd, or tmux for the event).
-4. Put a reverse proxy with HTTPS in front of port 4173 (Caddy is one line: `reverse_proxy localhost:4173`) and set
+4. Put a reverse proxy with HTTPS in front of port 4173 (Caddy is one line: `reverse_proxy 127.0.0.1:4173`) and set
    `KAVACH_PUBLIC_HOSTS` to your domain.
 
 ## What a public link exposes

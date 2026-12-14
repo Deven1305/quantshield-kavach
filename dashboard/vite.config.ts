@@ -22,7 +22,8 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react(), tailwindcss()],
     server: { port: 5173, proxy: routes, allowedHosts },
-    preview: { port: 4173, strictPort: true, proxy: routes, allowedHosts },
+    // 127.0.0.1 only: the console must never be reachable on the venue's Wi-Fi; the tunnel or HTTPS proxy runs here
+    preview: { host: "127.0.0.1", port: 4173, strictPort: true, proxy: routes, allowedHosts },
     build: { chunkSizeWarningLimit: 900 }, // one bundle for a local dashboard: the charts are most of it
   };
 });
