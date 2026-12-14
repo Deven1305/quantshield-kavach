@@ -99,7 +99,15 @@ overshoots and grows the delta the other way does not; a new short put does not.
   - scenarios: `POST /kavach/scenarios/s1` (`speed`, `pace_from`), `POST /kavach/scenarios/s1/stop`,
     `GET /kavach/scenarios/s1`, `POST /kavach/scenarios/s2`, `POST /kavach/scenarios/s3`, `GET /kavach/scenarios/last`
     (each scenario's last run, as published);
-  - alerts: `GET /kavach/alerts`.
+  - alerts: `GET /kavach/alerts`;
+  - console: `GET /kavach/console/status` (venue, price source, alert channel, 2FA set up, collar), `GET /kavach/market`
+    (live watchlist), `GET /kavach/account` (paper account, or testnet balances, positions and open orders, read at most
+    every 10 s), `POST /kavach/console/order` and `/cancel` (the order ticket: as an API key, through the same gate),
+    `GET /kavach/desk`, `POST /kavach/desk/start`, `/stop` and `/mistake` (the sample desk on live prices).
+- Bus topics on `/kavach/events`: `decision` (with `limit_price`, `price_dev_bps`, `collar_bps`), `state`, `metrics`,
+  `market` (every 2 s), `watch`, `ladder`, `action`, `alert`, `approval`, `herd`, `mandate`, `scenario`.
+- Venues (`KAVACH_VENUE`): `testnet` (signed, Delta India testnet), `paper` (a simulated account filled on Delta India's
+  live public prices; unsigned reads only), `dryrun` (offline), `replay` (the crash day), `auto`.
 - Denied: HTTP 403 `{"success": false, "error": {"code": "KAVACH_BLOCKED", "reasons": [...], "lane_version": N}}`.
 - Auth: bots send `kavach-key: <local token>`; the dashboard uses a separate admin token.
 

@@ -172,3 +172,46 @@ Facts behind these decisions, with sources, are in `docs/RESEARCH_LOG.md`.
   - actions/setup-node v7.2.0 in CI, pinned by commit like the other actions.
 - **Alternatives:** a page served by FastAPI in plain JavaScript (no chart library); Plotly (heavier, harder to theme);
   a `VITE_` variable for the token (Vite puts those in the client bundle).
+
+## 2026-12-14: paper trading on live Delta India prices
+
+- **Decision:** add `KAVACH_VENUE=paper`, a simulated account filled on Delta India's live public tickers. It reuses
+  the replay simulator's matching, margin and fees (market orders at the live touch, resting limits when the live
+  mark crosses), and the same tickers feed the gate's state cache. `auto` keeps its meaning.
+- **Why:** the judges should see KAVACH on a real market, not only replays. Paper mode needs no keys, so it works from
+  any network, and it is the fallback if the venue's IP cannot be whitelisted for the testnet key. Production is touched
+  only by unsigned public GETs (rule 1), through a client that has no keys.
+- **Alternatives:**
+  - the public WebSocket (faster, but a second socket client and its reconnect logic for a display feed);
+  - testnet only (no fallback at the venue);
+  - fixed dry-run prices (not real data).
+
+## 2026-12-14: a price collar in the gate
+
+- **Decision:** `PRICE_OUTSIDE_COLLAR` refuses a limit more than `KAVACH_PRICE_COLLAR_BPS` (default 200) through the
+  live mark, on perpetuals and futures. Risk-reducing orders pass, and it is not a hard limit for the ladder.
+- **Why:**
+  - every pre-trade standard lists a price collar next to the size limit (FIA, MiFID II RTS 6 art. 15,
+    SEC 15c3-5(c)(1)(ii));
+  - Delta's own band is about 5% each side, so a 2% collar stops a typo'd price Delta would accept;
+  - options are excluded because their prices sit far from their marks legitimately.
+- **Alternatives:**
+  - a per-lane collar (needs a lane schema change: later);
+  - relying on Delta's band.
+
+## 2026-12-14: a product console instead of one stage page
+
+- **Decision:** the dashboard becomes a web app:
+  - a landing page;
+  - a console with overview, order activity, portfolio, markets, bots and keys, guardrails, alerts and approvals,
+    crash replays and system health;
+  - an order ticket, a pause-all kill switch, and a sample desk that trades live prices and makes five classic bot
+    mistakes on demand.
+
+  One provider holds the event stream and the polls, and a hash router needs no server routes. No new dependency.
+- **Why:** the finals judge a product. The stage page showed simulations only, while the console shows what a trader
+  would use every day, on live data, with the replays as a lab.
+- **Alternatives:**
+  - react-router (a dependency for nine routes);
+  - a server-rendered site;
+  - keeping one long page.
