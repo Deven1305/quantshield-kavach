@@ -13,7 +13,7 @@ The class offers the interface the exchange simulator reads (``mark``, ``delta``
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import itertools
 import logging
 import time
 from collections import deque
@@ -155,7 +155,7 @@ class LiveMarket:
         self.products: dict[str, Product] = {p.symbol: p for p in products}
         self._option_underlyings = tuple(option_underlyings)
         self._perp_every = perp_every
-        self._option_every = option_every
+        self._option_ratio = max(1, round(option_every / perp_every))
         self._clock = clock
         self._quotes: dict[str, Quote] = {}
         self._history: dict[str, deque[tuple[float, float]]] = {}
@@ -207,29 +207,23 @@ class LiveMarket:
         )
         return len(self.apply(self.rest.result(payload) or []))
 
-    async def _poll(self, refresh: Callable[[], Any], every: float) -> None:
-        while True:
+    async def poll_once(self, step: int) -> None:
+        """Perpetuals every step, options every few steps and only after the perpetuals came back: every price update
+        counts as a live feed for the staleness guard, so options alone must not keep stale perpetual marks alive."""
+        await self.refresh_perps()
+        if self._option_underlyings and step % self._option_ratio == 0:
+            await self.refresh_options()
+
+    async def run(self) -> None:
+        for step in itertools.count():
             try:
-                await refresh()
+                await self.poll_once(step)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # the next poll retries; the state goes stale meanwhile and the gate fails safe
                 self.errors += 1
                 log.warning("live prices not refreshed: %s", type(exc).__name__)
-            await asyncio.sleep(every)
-
-    async def run(self) -> None:
-        polls = [asyncio.create_task(self._poll(self.refresh_perps, self._perp_every))]
-        if self._option_underlyings:
-            polls.append(asyncio.create_task(self._poll(self.refresh_options, self._option_every)))
-        try:
-            await asyncio.gather(*polls)
-        finally:
-            for task in polls:
-                task.cancel()
-            for task in polls:
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+            await asyncio.sleep(self._perp_every)
 
     # ------------------------------------------------------------------ reads
 

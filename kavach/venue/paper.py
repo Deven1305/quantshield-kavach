@@ -166,9 +166,10 @@ def ticker_json(quote: Quote) -> dict[str, Any]:
     return out
 
 
-def feed_live_state(state: StateCache, quotes: list[Quote], *, fresh: bool = True) -> None:
-    """What the testnet's public socket gives KAVACH, from live tickers: marks, and option delta and IV. Only a fresh
-    poll proves the feed alive, so if Delta's prices stop coming the state goes stale and the gate fails safe."""
+def feed_live_state(state: StateCache, quotes: list[Quote]) -> None:
+    """What the testnet's public socket gives KAVACH, from live tickers: marks, and option delta and IV. Each update
+    proves the feed alive, so if Delta's prices stop coming the state goes stale and the gate fails safe (LiveMarket
+    polls options only after a good perpetual poll, so options alone never keep stale perpetual marks alive)."""
     for quote in quotes:
         state.set_mark(quote.symbol, Decimal(str(quote.mark)))
         if quote.delta is not None or quote.mark_iv is not None:
@@ -177,7 +178,7 @@ def feed_live_state(state: StateCache, quotes: list[Quote], *, fresh: bool = Tru
                 delta=None if quote.delta is None else Decimal(str(quote.delta)),
                 mark_iv=None if quote.mark_iv is None else Decimal(str(quote.mark_iv)),
             )
-    if fresh and quotes:
+    if quotes:
         state.mark_feed_alive()
 
 
