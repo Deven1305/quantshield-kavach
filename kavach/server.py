@@ -204,7 +204,7 @@ def build_market(settings: Settings, service: GatewayService) -> LiveMarket | No
         market.listeners.append(lambda quotes: feed_live_state(service.state, quotes))
         return market
     if isinstance(venue, DeltaTestnetVenue):
-        return LiveMarket(DeltaRest(settings.delta_base_url), source=TESTNET_SOURCE, option_underlyings=())
+        return LiveMarket(DeltaRest(settings.delta_base_url), source=TESTNET_SOURCE)  # perpetuals and the BTC chain
     return None
 
 

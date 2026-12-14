@@ -173,3 +173,64 @@ def test_an_option_off_its_smile_is_flagged():
     view, warnings = market_view(market, product, {"order_type": "limit_order"}, None)
     assert view["smile_gap_vol_points"] == pytest.approx(11.0)
     assert [w["code"] for w in warnings] == ["IV_OUTLIER"]
+
+
+@respx.mock
+async def test_impact_counts_what_the_gate_refused(tmp_path):
+    mock_public()
+    app = paper_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://kavach") as client:
+            fat = order(size=5000, limit_price="40000")
+            assert (await client.post("/kavach/console/order", json=fat, headers=ADMIN)).json()["status"] == 403
+            impact = (await client.get("/kavach/console/impact", headers=ADMIN)).json()
+            live = impact["live"]
+            assert live["blocked"] == 1 and "SIZE_ABOVE_LANE" in live["blocked_by_reason"]
+            assert live["checked"] >= 1  # the ladder's own cancel-all after the refusal is counted too
+            assert live["blocked_notional_usd"] == pytest.approx(5000 * 0.001 * MARK)
+            assert impact["backtest"] is None  # no crash replay has run on this server yet
+
+
+def test_backtest_numbers_come_from_the_replays_own_result():
+    from kavach.console.impact import backtest_numbers
+
+    summary = {"a_pnl_inr": -71_811, "b_pnl_inr": -16_478, "a_liquidated_at": 1760131219.0, "b_liquidated_at": None,
+               "blocked_orders": 372, "storm": {"a_sent": 31, "a_fills": 0, "b_sent": 31, "b_denied": 31},
+               "capital_inr": 255_000}  # fmt: skip
+    runs = {"s1_crash": [{"data": {"kind": "start"}}, {"data": {"kind": "result", "summary": summary}}]}
+    numbers = backtest_numbers(runs)
+    assert numbers["loss_without_inr"] == 71_811 and numbers["loss_with_inr"] == 16_478
+    assert numbers["loss_avoided_inr"] == 55_333 and numbers["liquidated_without"] and not numbers["liquidated_with"]
+    assert backtest_numbers({}) is None
+
+
+def test_the_option_chain_lists_live_contracts():
+    from kavach.console.impact import option_chain
+
+    market = LiveMarket(DeltaRest(PUBLIC), source="test")
+    market.apply(
+        [
+            {
+                "symbol": "P-BTC-45000-181226",
+                "contract_type": "put_options",
+                "underlying_asset_symbol": "BTC",
+                "mark_price": "300",
+                "greeks": {"delta": "-0.3"},
+                "quotes": {"mark_iv": "0.6"},
+            },
+            {
+                "symbol": "C-BTC-48000-171226",
+                "contract_type": "call_options",
+                "underlying_asset_symbol": "BTC",
+                "mark_price": "200",
+                "greeks": {"delta": "0.25"},
+                "quotes": {"mark_iv": "0.55"},
+            },
+            {"symbol": "BTCUSD", "contract_type": "perpetual_futures", "mark_price": str(MARK)},
+        ]
+    )
+    chain = option_chain(market, "BTC")
+    assert chain["expiries"] == ["2026-12-17", "2026-12-18"]
+    assert [c["symbol"] for c in chain["contracts"]] == ["C-BTC-48000-171226", "P-BTC-45000-181226"]
+    assert chain["contracts"][1] | {"mark": 300.0} == chain["contracts"][1] and chain["contracts"][1]["kind"] == "put"
+    assert option_chain(None, "BTC")["contracts"] == []
