@@ -55,7 +55,7 @@ async def test_test_bot_against_a_dry_run_gateway(tmp_path):
             outcomes = await run(client, {"fleet": "tok-fleet", "riya-7f2a": "tok-riya"})
             health = (await client.get("/kavach/health")).json()
     statuses = [o.status for o in outcomes]
-    assert health == {"ok": True, "venue": "dry-run"}
+    assert health["ok"] is True and health["venue"] == "dry-run" and health["started_at"] > 0
     assert statuses[:5] == [200, 403, 403, 403, 202]
     assert "SIZE_ABOVE_LANE" in outcomes[1].detail
     assert "SYMBOL_NOT_IN_LANE" in outcomes[2].detail

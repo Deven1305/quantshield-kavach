@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import hmac
 import json
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
@@ -76,23 +77,37 @@ def _respond(result: GatewayResult) -> JSONResponse:
     return JSONResponse(result.payload, status_code=result.status_code)
 
 
+def resume_after(last_event_id: str, epoch: str | None) -> int | None:
+    """The last event a reconnecting dashboard saw, if it saw it from this server process. Ids are ``epoch:seq``,
+    the epoch being when this server started: after a restart the numbers start again from 1, so an id from the
+    process before must not be taken for one of this process's."""
+    claimed, _, seq = last_event_id.rpartition(":")
+    if not seq.isdigit() or (claimed and claimed != epoch):
+        return None
+    return int(seq)
+
+
 async def sse_lines(
     bus: EventBus,
     *,
     is_disconnected: Callable[[], Awaitable[bool]],
     replay: int = SSE_REPLAY,
     heartbeat: float = SSE_HEARTBEAT_SECONDS,
+    last_event_id: int | None = None,
+    epoch: str | None = None,
 ) -> AsyncIterator[str]:
-    """Server-Sent Events frames for the bus: recent history first, then live events, with a ping when idle."""
+    """Server-Sent Events frames for the bus: recent history first (or, for a browser that reconnects with
+    ``Last-Event-ID``, only the events it missed), then live events, with a ping when idle."""
     yield "retry: 2000\n\n"
-    async with contextlib.aclosing(bus.subscribe(replay=replay, heartbeat=heartbeat)) as feed:
+    async with contextlib.aclosing(bus.subscribe(replay=replay, after=last_event_id, heartbeat=heartbeat)) as feed:
         async for event in feed:
             if await is_disconnected():
                 return
             if event is None:
                 yield ": ping\n\n"
                 continue
-            yield f"id: {event.seq}\nevent: {event.topic}\ndata: {json.dumps(event.as_dict(), default=str)}\n\n"
+            event_id = f"{epoch}:{event.seq}" if epoch else str(event.seq)
+            yield f"id: {event_id}\nevent: {event.topic}\ndata: {json.dumps(event.as_dict(), default=str)}\n\n"
 
 
 def create_app(
@@ -103,6 +118,7 @@ def create_app(
     """The gateway app. ``routers`` adds dashboard routes that live outside the gateway package (lanes, scenarios),
     so the order path never imports them."""
     app = FastAPI(title="KAVACH", version="0.1.0", lifespan=lifespan)
+    app.state.started_at = time.time()  # a dashboard that reconnects to a restarted server starts its view again
     for router in routers:
         app.include_router(router)
 
@@ -184,7 +200,7 @@ def create_app(
 
     @app.get("/kavach/health")
     async def health(request: Request) -> dict[str, Any]:
-        return {"ok": True, "venue": _service(request).venue.name}
+        return {"ok": True, "venue": _service(request).venue.name, "started_at": request.app.state.started_at}
 
     @app.get("/kavach/metrics")
     async def metrics(request: Request) -> dict[str, Any]:
@@ -218,7 +234,16 @@ def create_app(
     @app.get("/kavach/events")
     async def events(request: Request) -> StreamingResponse:
         require_admin(request)
-        stream = sse_lines(_service(request).bus, is_disconnected=request.is_disconnected)
+        # EventSource sends Last-Event-ID when it reconnects by itself; a dashboard that reopens a stalled stream
+        # passes the last seq it saw as ?last_event_id=
+        last = request.headers.get("last-event-id") or request.query_params.get("last_event_id") or ""
+        epoch = f"{request.app.state.started_at:.6f}"
+        stream = sse_lines(
+            _service(request).bus,
+            is_disconnected=request.is_disconnected,
+            last_event_id=resume_after(last, epoch),
+            epoch=epoch,
+        )
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         return StreamingResponse(stream, media_type="text/event-stream", headers=headers)
 

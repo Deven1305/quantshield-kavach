@@ -53,11 +53,22 @@ class EventBus:
         events = [e for e in self._history if topic is None or e.topic == topic]
         return events[-limit:]
 
-    async def subscribe(self, *, replay: int = 0, heartbeat: float | None = None) -> AsyncIterator[Event | None]:
-        """Yield events as they arrive. With ``heartbeat``, yield None after that many idle seconds (for SSE pings);
-        the wait is cancelled inside the generator, so an idle stream stays open."""
+    def backlog(self, *, replay: int = 0, after: int | None = None) -> list[Event]:
+        """What a new subscriber gets first. A dashboard that reconnects says the last ``seq`` it saw (``after``) and
+        gets only what it missed; one that is new, or whose ``after`` this bus never reached (the server restarted
+        and counts from 1 again), gets the last ``replay`` events."""
+        history = list(self._history)
+        if after is not None and history and after <= history[-1].seq:
+            return [e for e in history if e.seq > after]
+        return history[-replay:] if replay else []
+
+    async def subscribe(
+        self, *, replay: int = 0, after: int | None = None, heartbeat: float | None = None
+    ) -> AsyncIterator[Event | None]:
+        """Yield the backlog, then events as they arrive. With ``heartbeat``, yield None after that many idle seconds
+        (for SSE pings); the wait is cancelled inside the generator, so an idle stream stays open."""
         queue: asyncio.Queue[Event] = asyncio.Queue(maxsize=self._queue_size)
-        for event in list(self._history)[-replay:] if replay else []:
+        for event in self.backlog(replay=replay, after=after)[-self._queue_size :]:
             queue.put_nowait(event)
         self._subscribers.add(queue)
         try:
