@@ -4,6 +4,8 @@ import { DecisionFeed } from "./components/DecisionFeed";
 import { DriftPanel } from "./components/DriftPanel";
 import { Header } from "./components/Header";
 import { KpiRow } from "./components/KpiRow";
+import { LadderPanel } from "./components/LadderPanel";
+import { LaneCard } from "./components/LaneCard";
 import { ScenarioOne } from "./components/ScenarioOne";
 import { initialState, reduce } from "./store";
 
@@ -108,6 +110,7 @@ export default function App() {
   const reset = useCallback(() => dispatch({ type: "reset" }), []);
   const onStart = useCallback((which: Which) => void start(which), [start]);
 
+  const modes = useMemo(() => ({ ...(ladder.modes ?? {}), ...state.modes }), [ladder.modes, state.modes]);
   const running = useMemo(
     () => ({ s1: state.s1.running, s2: Boolean(state.s2.run && !state.s2.done), s3: state.s3.running }),
     [state.s1.running, state.s2.run, state.s2.done, state.s3.running],
@@ -133,8 +136,10 @@ export default function App() {
             <div ref={refs.s1} className="scroll-mt-24"><ScenarioOne s1={state.s1} focus={focus === "s1"} onStart={startS1} /></div>
             <DriftPanel watch={state.watch} />
             <DecisionFeed decisions={state.decisions} />
+            <LaneCard />
           </div>
           <div className="col-span-12 flex min-w-0 flex-col gap-4 xl:col-span-4">
+            <LadderPanel modes={modes} />
           </div>
         </div>
       </main>
