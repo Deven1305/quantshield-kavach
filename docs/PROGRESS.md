@@ -16,7 +16,7 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 | 9 Marketplace mandate | Dhruv | done (tag `p9-marketplace`) |
 | 10 Herd radar | Akshat | done (tag `p10-herd`) |
 | 11 Alerts and 2FA | Dhruv | done (tag `p11-alerts`); Telegram needs a bot token in `.env` |
-| 12 Dashboard | Dhruv | not started |
+| 12 Dashboard | Dhruv | done (tag `p12-dashboard`) |
 | 13 Hardening, metrics, rehearsal | everyone | not started |
 
 ## Phase 0: bootstrap and research (done)
@@ -156,6 +156,30 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
   chat after pressing Resume (only the configured chat is listened to).
 - To get alerts on a phone: put `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env` (and `ALERT_LANG`).
 
+## Phase 12: dashboard (done)
+
+- `dashboard/` (Vite, React, TypeScript, Tailwind, Recharts; PR #11): one screen for the stage. The top bar has the
+  venue, an IST clock, the feed status and the scenario controls (start, stop, replay speed, reset view); the KPI row
+  shows Cedar check p99 and KAVACH overhead p99, the allowed / throttled / denied / held counters with refusal
+  reasons, and system health (Delta heartbeat, state feed, Delta rate budget on testnet).
+- Panels: scenario 1 (Bot A against Bot B in rupees with Riya's cap, the drift alarm, L4 and the 02:45 storm on the
+  chart, the liquidation, net delta, Riya's timeline and the run's result numbers), drift watch (forecast band,
+  p-value against alpha, stress), the decision feed (reasons or the Delta order id, copy button), the owner's phone
+  (alerts with their buttons), the safety ladder (Resume and approvals with 2FA), scenario 2 (the agent's transcript,
+  new orders that reached Delta, approvals), scenario 3 (mandate, breach diff, pause time, subscribers) and the lane
+  card (approve with 2FA, tighten, widen).
+- Real time: events are applied in batches five times a second; the stream resumes from its last id (`epoch:seq`,
+  so an id from a restarted server is ignored); a stalled stream (a proxy holding a dead connection) is reopened after
+  6 silent seconds; on every connection the page asks `/kavach/health` (a new `started_at` resets the view) and
+  rebuilds the scenario panels from `GET /kavach/scenarios/last`. Tested with live test-bot orders and a server
+  restart in the middle: "Reconnecting" shows, the view resets for the new server, and the next orders appear about
+  2 s after the server is back. A reload in the middle of the crash replay redraws the whole run.
+- Checked at 1366x768 and at 1920x1080 with 125% zoom. CI type-checks and builds it (a second job).
+- Run: `cd dashboard`, `npm install`, `npm run dev`, then open http://localhost:5173 (the dev server adds the admin
+  token from `.env`; keep it on localhost, never `--host`).
+- Known: scenario 1 runs in a thread of the server, so Cedar timings taken while it replays include waiting for it;
+  on battery the unpaced part of the replay runs about three times slower (keep the laptop plugged in).
+
 ## How to run
 
 - Install: `uv sync`
@@ -169,6 +193,7 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
   (with the server running), `uv run python -m kavach.sims.scenarios.s3_marketplace`; the full replay test:
   `uv run pytest -m replay`
 - Replay server: `KAVACH_VENUE=replay uv run uvicorn kavach.server:app --port 8080` (REPLAY_SPEED sets the pace)
+- Dashboard: `cd dashboard`, `npm install`, `npm run dev`, open http://localhost:5173
 - Lane card without a server: `uv run python -m kavach.lanes.cli learn --key riya-7f2a`
 - Drift watch: `GET /kavach/watch` (status and latest readings), `GET /kavach/watch/{key}/history`; offline stress
   report: `uv run python -m kavach.watch.run`; calibration: `uv run python -m kavach.tools.calibration --replot`
