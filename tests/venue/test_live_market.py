@@ -144,3 +144,25 @@ async def test_products_are_loaded_from_the_public_product_list():
     chosen = await m.load_products()
     assert [p.symbol for p in chosen] == ["BTCUSD"] and m.products["BTCUSD"].id == 27
     await m.rest.aclose()
+
+
+async def test_options_are_polled_only_after_good_perpetual_polls():
+    m = LiveMarket(DeltaRest(BASE), source="test", perp_every=1.0, option_every=3.0)
+    calls = []
+
+    async def perps():
+        calls.append("perps")
+        if len(calls) > 3:
+            raise TimeoutError
+
+    async def options():
+        calls.append("options")
+
+    m.refresh_perps, m.refresh_options = perps, options
+    await m.poll_once(0)
+    await m.poll_once(1)
+    assert calls == ["perps", "options", "perps"]  # every third step
+    with pytest.raises(TimeoutError):
+        await m.poll_once(3)
+    assert calls[-1] == "perps"  # the perpetual poll failed, so no option poll refreshed the feed
+    await m.rest.aclose()
