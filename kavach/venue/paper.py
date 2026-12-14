@@ -46,6 +46,9 @@ class PaperVenue(ReplayVenue):
         )
         self.live: LiveMarket = market
 
+    async def aclose(self) -> None:
+        await self.live.rest.aclose()
+
     async def load_products(self) -> list[Product]:
         if not self.live.products:
             await self.live.load_products()
