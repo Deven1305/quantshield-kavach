@@ -51,6 +51,14 @@ export function OrderTicket() {
 
   if (!ticket) return null;
   const venue = VENUES[state.venue ?? ""];
+  // The presets make a mistake that adds risk: an order that shrinks the key's position or net delta passes every
+  // lane limit by design (an exit is never blocked), so a "typo" on that side would rightly go through.
+  const addingSide = (): "buy" | "sell" => {
+    const s = state.keyState[principal] ?? {};
+    const position = Number(s.positions?.[symbol]?.size ?? 0);
+    const net = Number(s.net_delta_milli ?? 0);
+    return position < 0 || (position === 0 && net < 0) ? "sell" : "buy";
+  };
   const at = (factor: number) => quote && setLimit(onTick(quote.mark * factor, quote.tick));
   const submit = async () => {
     setBusy(true);
@@ -199,9 +207,11 @@ export function OrderTicket() {
               <button
                 className="btn btn-sm"
                 onClick={() => {
+                  const adding = addingSide();
+                  setSide(adding);
                   setSize("5000");
                   setOrderType("limit_order");
-                  if (quote) at(side === "buy" ? 0.7 : 1.3);
+                  if (quote) at(adding === "buy" ? 0.7 : 1.3);
                 }}
               >
                 Fat finger: 5,000
@@ -209,9 +219,11 @@ export function OrderTicket() {
               <button
                 className="btn btn-sm"
                 onClick={() => {
+                  const adding = addingSide();
+                  setSide(adding);
                   setSize("1");
                   setOrderType("limit_order");
-                  if (quote) at(side === "buy" ? 1.03 : 0.97);
+                  if (quote) at(adding === "buy" ? 1.03 : 0.97);
                 }}
               >
                 Price typo: 3% through
