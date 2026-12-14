@@ -3,6 +3,8 @@
 - ``GET /kavach/console/status``: venue, where prices come from, alert channel, whether 2FA is set up.
 - ``GET /kavach/market``: the live watchlist (Delta India's public prices, or testnet's).
 - ``GET /kavach/account``: the paper account, or the testnet account read from Delta.
+- ``POST /kavach/console/check``: the pre-trade check. The gate's decision for an order that is not sent, each control
+  with its numbers, a safer order, a hedge, and the live market's warnings, with what-ifs on the key's state.
 - ``POST /kavach/console/order`` and ``/cancel``: the order ticket. The order goes through the same gate as a bot's,
   as the key the owner picks; nothing here can skip a check.
 - ``GET /kavach/desk``, ``POST /kavach/desk/start``, ``/stop`` and ``/mistake``: the sample desk on live prices, and
@@ -18,6 +20,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from kavach.console.account import account_view
+from kavach.console.check import fetch_book, report, what_if_state
 from kavach.gateway.app import KavachHTTPError, json_body, require_admin
 from kavach.gateway.service import GatewayService
 from kavach.sims.bots.live_desk import MISTAKES, LiveDesk
@@ -74,6 +77,32 @@ def ticket_order(body: dict[str, Any]) -> dict[str, Any]:
     return order
 
 
+MOVE_LIMIT_PCT = 50.0
+
+
+def what_if_input(raw: Any) -> dict[str, Any] | None:
+    """The trader's what-ifs, checked for shape: positions {symbol: contracts}, a move in percent, a day's loss."""
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        raise KavachHTTPError(400, "bad_request", "what_if must be an object")
+    out: dict[str, Any] = {}
+    try:
+        if raw.get("positions"):
+            out["positions"] = {str(k): int(v) for k, v in dict(raw["positions"]).items()}
+        if raw.get("move_pct") not in (None, "", 0):
+            move = float(raw["move_pct"])
+            if not -MOVE_LIMIT_PCT <= move <= MOVE_LIMIT_PCT:
+                raise ValueError
+            out["move_pct"] = move
+        if raw.get("day_loss_inr") not in (None, ""):
+            out["day_loss_inr"] = abs(int(raw["day_loss_inr"]))
+    except (TypeError, ValueError) as exc:
+        message = "what_if: positions are whole contracts and a move is -50 to 50%"
+        raise KavachHTTPError(400, "bad_request", message) from exc
+    return out or None
+
+
 def _desk(request: Request) -> LiveDesk | None:
     return getattr(request.app.state, "desk", None)
 
@@ -116,6 +145,28 @@ def create_console_router() -> APIRouter:
         service = _service(request)
         testnet = getattr(request.app.state, "testnet_account", None)
         return await account_view(service.venue, testnet, rate, service.state)
+
+    @router.post("/console/check")
+    async def check(request: Request) -> dict[str, Any]:
+        body = await json_body(request)
+        service = _service(request)
+        principal = str(body.get("principal") or "")
+        if service.store.principal(principal) is None:
+            raise KavachHTTPError(404, "UNKNOWN_KEY", f"no key {principal}")
+        order = ticket_order(body)
+        order.pop("client_order_id", None)
+        what_if = what_if_input(body.get("what_if"))
+        settings = getattr(request.app.state, "settings", None)
+        rate = float(getattr(settings, "inr_per_usd", 85.0))
+        state = what_if_state(service, principal, what_if, inr_per_usd=rate) if what_if else None
+        result = service.check_order(principal, order, state=state)
+        if result is None:
+            raise KavachHTTPError(404, "UNKNOWN_PRODUCT", f"no product {order['product_symbol']}")
+        book = await fetch_book(service.venue, result.product.symbol)
+        watcher = getattr(request.app.state, "watcher", None)
+        watch = watcher.latest.get(principal) if watcher is not None else None
+        market = getattr(request.app.state, "market", None)
+        return report(service, result, order, market=market, book=book, watch=watch, what_if=what_if)
 
     @router.post("/console/order")
     async def place(request: Request) -> JSONResponse:
