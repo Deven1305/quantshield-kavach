@@ -95,6 +95,7 @@ def create_console_router() -> APIRouter:
                 "lang": getattr(settings, "alert_lang", None),
             },
             "owner_2fa": getattr(settings, "totp_secret", None) is not None,
+            "collar_bps": service.collar_bps,
             "keys": len(service.store.snapshot().principals),
             "products": len(service.store.snapshot().products),
             "started_at": state.started_at,
