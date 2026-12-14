@@ -18,7 +18,7 @@ import httpx
 
 from kavach.delta.errors import DeltaAuthError, DeltaNetworkError, DeltaNotFound, DeltaTimeout, error_for
 from kavach.delta.ratelimit import RateLimiter, weight_for
-from kavach.delta.signing import USER_AGENT, encode_body, encode_query, sign
+from kavach.delta.signing import USER_AGENT, ProductionSigningRefused, encode_body, encode_query, sign
 
 CANDLES_PER_CALL = 2000
 RESOLUTION_SECONDS = {
@@ -72,6 +72,7 @@ class DeltaRest:
         get_retries: int = 2,
         backoff_seconds: float = 0.25,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        read_only: bool = False,
     ) -> None:
         self._base = base_url.rstrip("/")
         self._key = api_key
@@ -82,6 +83,9 @@ class DeltaRest:
         self._get_retries = get_retries
         self._backoff = backoff_seconds
         self._sleep = sleep
+        # A read-only client sends nothing but GETs, and only it may sign for Delta India production (the trader's
+        # own account, read with a read-only key).
+        self._read_only = read_only
 
     async def __aenter__(self) -> DeltaRest:
         return self
@@ -114,12 +118,21 @@ class DeltaRest:
     ) -> DeltaReply:
         """One request, no retry. Raises only for transport failures; any HTTP status comes back as a DeltaReply."""
         verb = method.upper()
+        if self._read_only and verb != "GET":
+            raise ProductionSigningRefused(f"{verb} {path} refused: this client is read-only")
         await self.limiter.acquire(weight_for(verb, path))
         if signed:
             if not (self._key and self._secret):
                 raise DeltaAuthError(f"{verb} {path} needs an API key and secret")
             signed_request = sign(
-                verb, path, base_url=self._base, api_key=self._key, api_secret=self._secret, query=query, body=body
+                verb,
+                path,
+                base_url=self._base,
+                api_key=self._key,
+                api_secret=self._secret,
+                query=query,
+                body=body,
+                read_only_production=self._read_only,
             )
             headers, query_string, content = signed_request.headers, signed_request.query_string, signed_request.body
         else:
@@ -329,6 +342,10 @@ class DeltaRest:
 
     async def get_wallet_balances(self) -> Any:
         return await self._get("/v2/wallet/balances")
+
+    async def get_fills(self, *, page_size: int = 20) -> Any:
+        """The account's latest fills (weight 10: read on demand, not polled fast)."""
+        return await self._get("/v2/fills", {"page_size": page_size})
 
     async def get_rate_limit_quota(self) -> Any:
         return await self._get("/v2/rate_limits/quota", signed=self.can_sign)
