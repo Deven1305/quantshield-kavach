@@ -32,6 +32,11 @@ PRODUCTION_HOSTS = frozenset(
 )
 
 
+# The one production host KAVACH may sign for, and only GET requests with a read-only key: the trader's own balances,
+# positions, orders and fills. Orders and every other write still go only to testnet (rule 1).
+PRODUCTION_READ_HOST = "api.india.delta.exchange"
+
+
 class ProductionHostError(ValueError):
     """A URL that would sign or authenticate against a Delta production (real-money) host."""
 
@@ -39,6 +44,18 @@ class ProductionHostError(ValueError):
 def is_production_host(host: str) -> bool:
     """True for a known Delta production host (case-insensitive, trailing dot ignored)."""
     return host.lower().rstrip(".") in PRODUCTION_HOSTS
+
+
+def assert_read_url(url: str) -> str:
+    """Return ``url`` if it is Delta India production (https://api.india.delta.exchange) or a testnet host: where a
+    read-only key may be used. Delta Global, look-alikes and anything else are refused."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower().rstrip(".")
+    if parts.scheme != "https" or parts.username is not None or parts.password is not None or parts.port is not None:
+        raise ValueError("DELTA_READ_BASE_URL must be a plain https:// URL")
+    if host != PRODUCTION_READ_HOST and not host.endswith(TESTNET_HOST_SUFFIX):
+        raise ValueError(f"{host or 'an empty host'} is not Delta India ({PRODUCTION_READ_HOST}) or its testnet")
+    return url
 
 
 def assert_testnet_url(url: str, *, scheme: str) -> str:
@@ -80,6 +97,13 @@ class Settings(BaseSettings):
     delta_api_secret: SecretStr | None = None
     delta_api_key_b: SecretStr | None = None
     delta_api_secret_b: SecretStr | None = None
+
+    # Optional: a READ-ONLY key (Read Data permission) on your Delta India account. KAVACH signs GETs with it to show
+    # your real balances, positions, orders and fills; it never sends an order with it (the client refuses anything
+    # but GET, and the signer refuses production for anything but GET).
+    delta_read_api_key: SecretStr | None = None
+    delta_read_api_secret: SecretStr | None = None
+    delta_read_base_url: str = "https://api.india.delta.exchange"
 
     # Unsigned public market data only (historical candles); the signer never uses this URL.
     public_data_base_url: str = "https://api.india.delta.exchange"
@@ -126,6 +150,11 @@ class Settings(BaseSettings):
     @classmethod
     def _ws_url_is_testnet(cls, value: str) -> str:
         return assert_testnet_url(value, scheme="wss")
+
+    @field_validator("delta_read_base_url")
+    @classmethod
+    def _read_url_is_delta_india(cls, value: str) -> str:
+        return assert_read_url(value)
 
     @field_validator("public_data_base_url")
     @classmethod

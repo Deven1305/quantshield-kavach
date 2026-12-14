@@ -204,3 +204,22 @@ def test_watch_alpha_must_be_a_small_probability(monkeypatch, alpha):
 def test_watch_defaults():
     settings = Settings(_env_file=None)
     assert (settings.kavach_watch_alpha, settings.kavach_watch_method) == (0.001, "w1acas")
+
+
+@pytest.mark.parametrize("url", ["https://api.india.delta.exchange", "https://cdn-ind.testnet.deltaex.org"])
+def test_the_read_url_is_delta_india_or_its_testnet(url):
+    assert Settings(_env_file=None, delta_read_base_url=url).delta_read_base_url == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.delta.exchange",
+        "http://api.india.delta.exchange",
+        "https://api.india.delta.exchange:8443",
+        "https://api.india.delta.exchange.evil.example",
+    ],
+)
+def test_any_other_read_url_is_refused(url):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, delta_read_base_url=url)

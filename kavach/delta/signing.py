@@ -2,8 +2,10 @@
 
 Delta authenticates a request with a hex HMAC-SHA256 over ``method + timestamp + path + query string + body``. The body
 must be serialized once and that exact string both signed and sent, so ``sign`` returns the strings to put on the wire.
-Signing refuses every host that is not Delta India testnet: this is the second line of defence after ``kavach.config``,
-and it runs before any signature is computed.
+Signing refuses every host that is not Delta India testnet, with one exception the caller must ask for by name: a GET to
+Delta India production (``api.india.delta.exchange``) with a read-only key, to read the trader's own account. Any other
+method to production is refused even then. This is the second line of defence after ``kavach.config``, and it runs
+before any signature is computed.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote_plus, urlsplit
 
-from kavach.config import TESTNET_HOST_SUFFIX, is_production_host
+from kavach.config import PRODUCTION_READ_HOST, TESTNET_HOST_SUFFIX, is_production_host
 
 USER_AGENT = "kavach/0.1"
 
@@ -35,14 +37,20 @@ class SignedRequest:
     body: str = field(repr=False)
 
 
-def assert_signable_host(url: str) -> str:
-    """Return the host of ``url`` if KAVACH may sign for it, else raise ProductionSigningRefused."""
-    host = (urlsplit(url).hostname or "").lower()
-    if is_production_host(host) or not host.endswith(TESTNET_HOST_SUFFIX):
-        raise ProductionSigningRefused(
-            f"refusing to sign for {host or 'an empty host'}: KAVACH signs only for Delta India testnet"
-        )
-    return host
+def assert_signable_host(url: str, *, method: str | None = None, read_only_production: bool = False) -> str:
+    """Return the host of ``url`` if KAVACH may sign for it, else raise ProductionSigningRefused.
+
+    Testnet hosts pass. Delta India production passes only for a GET with ``read_only_production`` set by a read-only
+    client: never an order, a cancel, a leverage change or a close-all, whatever the key's permissions."""
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    if host.endswith(TESTNET_HOST_SUFFIX) and not is_production_host(host):
+        return host
+    if read_only_production and host == PRODUCTION_READ_HOST and (method or "").upper() == "GET":
+        return host
+    raise ProductionSigningRefused(
+        f"refusing to sign {(method or 'a request').upper()} for {host or 'an empty host'}: KAVACH signs only for "
+        "Delta India testnet, and reads (GET) of the trader's own Delta India account with a read-only key"
+    )
 
 
 def _query_value(value: Any) -> str:
@@ -88,10 +96,11 @@ def sign(
     query: Mapping[str, Any] | str | None = None,
     body: Mapping[str, Any] | list[Any] | None = None,
     timestamp: int | None = None,
+    read_only_production: bool = False,
 ) -> SignedRequest:
     """Sign one REST request. ``path`` includes the ``/v2`` prefix; ``timestamp`` is Unix seconds (default: now)."""
-    assert_signable_host(base_url)
     verb = method.upper()
+    assert_signable_host(base_url, method=verb, read_only_production=read_only_production)
     ts = _timestamp(timestamp)
     query_string = encode_query(query)
     body_string = encode_body(body)
