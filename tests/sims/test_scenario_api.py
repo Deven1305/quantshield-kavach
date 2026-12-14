@@ -41,11 +41,20 @@ async def test_scenario_one_runs_from_the_dashboard_route(tmp_path):
             assert (await client.post("/kavach/scenarios/s1/stop")).status_code == 409  # it has finished
             events = app.state.gateway.bus.recent("scenario", limit=1000)
             kinds = {e.data["kind"] for e in events if e.data["scenario"] == "s1_crash"}
-            assert {"point", "timeline", "result"} <= kinds <= {"start", "point", "timeline", "watch", "herd", "result"}
+            assert {"config", "point", "timeline", "decision", "result"} <= kinds
+            assert kinds <= {"start", "config", "point", "timeline", "decision", "watch", "herd", "result"}
+            [facts] = [e.data for e in events if e.data["kind"] == "config"]
+            assert facts["cap_inr"] == 15_000 and facts["capital_inr"] == 255_000
+            orders = [e.data for e in events if e.data["kind"] == "decision"]
+            assert {o["principal"] for o in orders} == {"riya-7f2a"} and not app.state.gateway.bus.recent("decision")
             actions = [e.data for e in events if e.data["kind"] == "timeline" and e.data["topic"] == "action"]
             assert actions and all(a["action"] and a["key"] for a in actions)  # its own kind, kept apart
             alerts = [e.data for e in app.state.gateway.bus.recent("alert") if e.data.get("scenario") == "s1_crash"]
             assert alerts and alerts[0]["channel"] == "console"  # no Telegram token in these settings
+            last = (await client.get("/kavach/scenarios/last")).json()["s1_crash"]  # for a dashboard that reloads
+            assert last[0]["data"]["kind"] == "start" and last[0]["data"]["run"] and last[0]["seq"] and last[0]["ts"]
+            assert last[-1]["data"]["kind"] == "result" and {"scenario", "alert"} <= {e["topic"] for e in last}
+            assert len(last) == len([e for e in events if e.data["scenario"] == "s1_crash"]) + len(alerts)
             [done] = [e.data for e in events if e.data["kind"] == "result"]
             summary = done["summary"]
             assert isinstance(summary["a_pnl_inr"], int) and summary["capital_inr"] == 255_000
@@ -87,6 +96,7 @@ async def test_the_presenter_can_stop_scenario_one():
     assert runner.state["report"] is None and runner.state["error"] is None
     kinds = [e.data["kind"] for e in bus.recent("scenario", limit=1000)]
     assert kinds[0] == "start" and kinds[-1] == "stopped" and "result" not in kinds
+    assert [e["data"]["kind"] for e in runner.runs["s1_crash"]] == kinds  # the run as a reloaded dashboard gets it
 
 
 async def test_scenarios_two_and_three_from_the_dashboard(tmp_path):
@@ -121,6 +131,11 @@ async def test_scenarios_two_and_three_from_the_dashboard(tmp_path):
             assert any(e.data.get("kind") == "breach" for e in bus.recent("mandate", limit=200))
             counted = app.state.gateway.metrics.summary()  # the ribbon's counters include the copy engine's checks
             assert counted["reasons"]["MANDATE_LEVERAGE"] >= 1 and counted["outcomes"]["denied"] >= 3
+            last = (await client.get("/kavach/scenarios/last")).json()
+            s2 = [e["data"] for e in last["s2_agent"]]
+            assert [e["kind"] for e in s2] == ["start", "step", "step", "step", "step", "result"]
+            assert [e["index"] for e in s2 if e["kind"] == "step"] == [1, 2, 3, 4]
+            assert [e["data"]["kind"] for e in last["s3_marketplace"]] == ["start", "result"]
             sent = app.state.gateway.venue.order_calls
             assert not [
                 c for c in sent if (c.body or {}).get("product_symbol") == "SOLUSD"
