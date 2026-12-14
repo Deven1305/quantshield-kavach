@@ -15,7 +15,20 @@ from dataclasses import dataclass, field
 from typing import Any
 
 TOPICS = frozenset(
-    {"decision", "state", "watch", "ladder", "action", "alert", "approval", "herd", "mandate", "scenario", "metrics"}
+    {
+        "decision",
+        "state",
+        "watch",
+        "ladder",
+        "action",
+        "alert",
+        "approval",
+        "herd",
+        "mandate",
+        "scenario",
+        "metrics",
+        "market",
+    }
 )
 
 

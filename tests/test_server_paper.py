@@ -8,7 +8,7 @@ import respx
 from pydantic import SecretStr
 
 from kavach.config import Settings
-from kavach.server import build_state, choose_venue, create_server_app
+from kavach.server import build_state, choose_venue, create_server_app, publish_market
 from kavach.venue.paper import PaperVenue
 
 PUBLIC = "https://api.india.delta.exchange"
@@ -76,5 +76,9 @@ async def test_bots_trade_live_prices_through_the_gate(tmp_path):
             await asyncio.sleep(0.7)  # the paper driver delivers fills on its next step
             keys = {k["id"]: k for k in (await client.get("/kavach/keys", headers={"kavach-admin": "admin"})).json()}
             assert keys["fleet"]["positions"] == {"BTCUSD": 2}
+            # the console's watchlist goes out on the event stream
+            publisher = asyncio.create_task(publish_market(app.state.market, app.state.gateway, interval=0.01))
+            await asyncio.sleep(0.05)
+            publisher.cancel()
             history = app.state.gateway.bus.recent("market", limit=5)
-            assert history == [] or history[-1].data["quotes"][0]["symbol"] == "BTCUSD"
+            assert history and history[-1].data["quotes"][0]["symbol"] == "BTCUSD"
