@@ -70,6 +70,7 @@ class Quote:
     mark_iv: float | None = None
     band_low: float | None = None
     band_high: float | None = None
+    tick: float | None = None
 
     @classmethod
     def from_ticker(cls, item: Mapping[str, Any], now: float) -> Quote | None:
@@ -103,6 +104,7 @@ class Quote:
             mark_iv=iv if is_option and iv is not None and iv > 0 else None,
             band_low=_num(band.get("lower_limit")),
             band_high=_num(band.get("upper_limit")),
+            tick=_num(item.get("tick_size")),
         )
 
     def as_dict(self) -> dict[str, Any]:

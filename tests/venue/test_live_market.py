@@ -45,6 +45,7 @@ def ticker(symbol, mark, **extra):
         "greeks": extra.pop("greeks", None),
         "quotes": {"best_bid": str(mark - 0.5), "best_ask": str(mark + 0.5), "mark_iv": extra.pop("iv", "-0.43")},
         "price_band": {"lower_limit": str(mark * 0.95), "upper_limit": str(mark * 1.05)},
+        "tick_size": "0.500000000000000000",
         **extra,
     }
 
@@ -54,6 +55,7 @@ def test_a_ticker_becomes_a_quote_with_delta_percentages_kept():
     assert q is not None and q.mark == 46911.5 and q.bid == 46911.0 and q.ask == 46912.0
     assert q.change_24h_pct == -1.5155 and q.funding_rate_pct == 0.0065 and q.volume_usd == 478971081.9
     assert q.band_low == pytest.approx(46911.5 * 0.95) and q.mark_iv is None  # a perpetual has no option IV
+    assert q.tick == 0.5
     assert Quote.from_ticker({"symbol": "X", "mark_price": None}, 1.0) is None
     assert Quote.from_ticker({"symbol": "X", "mark_price": "nan"}, 1.0) is None
 

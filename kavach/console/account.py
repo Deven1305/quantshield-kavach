@@ -65,7 +65,7 @@ class TestnetAccount:
             )
         except Exception as exc:  # shown on the console; the gate is not affected
             return {"venue": "delta-testnet", "available": False, "error": type(exc).__name__}
-        marks = self._state.market_view()
+        marks, owner = self._state.market_view(), self._state.owner_of
         rows = []
         for item in rest.result(positions) or []:
             position = Position.from_api(item)
@@ -101,14 +101,17 @@ class TestnetAccount:
             "available_usd": usd["available"] if usd else None,
             "unrealized_usd": sum(r["upl_usd"] or 0.0 for r in rows),
             "positions": rows,
-            "open_orders": rest.result(orders) or [],
+            "open_orders": [{**o, "principal": owner(str(o.get("id")))} for o in rest.result(orders) or []],
             "fills": [],
         }
 
 
-async def account_view(venue: Venue, testnet: TestnetAccount | None, inr_per_usd: float) -> dict[str, Any]:
+async def account_view(
+    venue: Venue, testnet: TestnetAccount | None, inr_per_usd: float, state: StateCache | None = None
+) -> dict[str, Any]:
+    """The account for the console; each open order carries the key that sent it, when KAVACH placed it."""
     if isinstance(venue, PaperVenue):
-        return {"available": True, **venue.account(inr_per_usd)}
+        return {"available": True, **venue.account(inr_per_usd, state.owner_of if state is not None else None)}
     if isinstance(venue, DeltaTestnetVenue) and testnet is not None:
         return await testnet.read(inr_per_usd)
     return {"venue": venue.name, "available": False}

@@ -107,3 +107,12 @@ async def test_the_account_view_marks_positions_to_the_live_price():
     assert pos["upl_usd"] == pytest.approx(10 * 0.001 * 999.5, abs=0.01)
     assert acct["equity_usd"] == pytest.approx(acct["balance_usd"] + acct["unrealized_usd"])
     assert acct["fills"][0]["side"] == "buy" and acct["prices"]["source"] == "test"
+
+
+async def test_open_orders_carry_the_key_that_sent_them():
+    clock, _, v = await paper()
+    state = StateCache(clock=clock, product_lookup={"BTCUSD": BTC}.get)
+    reply = await order(v, product_symbol="BTCUSD", side="buy", size=1, order_type="limit_order", limit_price="40000")
+    state.record_accepted("desk", str(reply.result["id"]))
+    acct = v.account(inr_per_usd=85.0, owner_of=state.owner_of)
+    assert acct["open_orders"][0]["principal"] == "desk"

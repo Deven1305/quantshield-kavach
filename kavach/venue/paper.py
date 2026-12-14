@@ -85,7 +85,7 @@ class PaperVenue(ReplayVenue):
 
     # ------------------------------------------------------------------ the console's account view
 
-    def account(self, inr_per_usd: float) -> dict[str, Any]:
+    def account(self, inr_per_usd: float, owner_of: Callable[[str], str | None] | None = None) -> dict[str, Any]:
         t = self.now()
         positions = []
         unrealized = 0.0
@@ -136,7 +136,10 @@ class PaperVenue(ReplayVenue):
             "available_usd": round(balance + unrealized - margin, 2),
             "liquidated_at": self.liquidated_at,
             "positions": positions,
-            "open_orders": list(self.open_orders.values()),
+            "open_orders": [
+                {**order, "principal": owner_of(str(order["id"])) if owner_of else None}
+                for order in self.open_orders.values()
+            ],
             "fills": fills,
             "prices": {"source": self.live.source, "age_seconds": self.live.age()},
         }
