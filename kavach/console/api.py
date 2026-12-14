@@ -112,7 +112,9 @@ def create_console_router() -> APIRouter:
     async def account(request: Request) -> dict[str, Any]:
         settings = getattr(request.app.state, "settings", None)
         rate = float(getattr(settings, "inr_per_usd", 85.0))
-        return await account_view(_service(request).venue, getattr(request.app.state, "testnet_account", None), rate)
+        service = _service(request)
+        testnet = getattr(request.app.state, "testnet_account", None)
+        return await account_view(service.venue, testnet, rate, service.state)
 
     @router.post("/console/order")
     async def place(request: Request) -> JSONResponse:
