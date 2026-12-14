@@ -32,6 +32,17 @@ async def test_bus_delivers_to_subscribers_and_replays_history():
     assert bus.subscriber_count == 0
 
 
+def test_a_reconnecting_dashboard_gets_only_what_it_missed():
+    bus = EventBus(history=5)
+    for n in range(1, 8):  # seq 1..7; the history keeps 3..7
+        bus.publish("decision", {"n": n})
+    assert [e.seq for e in bus.backlog(replay=2)] == [6, 7]  # a new dashboard
+    assert [e.seq for e in bus.backlog(replay=2, after=5)] == [6, 7]  # it saw up to 5
+    assert bus.backlog(replay=2, after=7) == []  # it is up to date
+    assert [e.seq for e in bus.backlog(replay=2, after=1)] == [3, 4, 5, 6, 7]  # it missed more than the history holds
+    assert [e.seq for e in bus.backlog(replay=2, after=900)] == [6, 7]  # the server restarted: start again
+
+
 async def test_slow_subscriber_drops_oldest_instead_of_blocking():
     bus = EventBus(queue_size=2)
     stream = bus.subscribe()

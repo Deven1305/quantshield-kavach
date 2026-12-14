@@ -2,12 +2,13 @@
 
 import asyncio
 import json
+import time
 
 import httpx
 import pyotp
 import pytest
 
-from kavach.gateway.app import create_app, sse_lines
+from kavach.gateway.app import create_app, resume_after, sse_lines
 from kavach.gateway.approvals import ApprovalBook
 from kavach.gateway.bus import EventBus
 from kavach.gateway.decision import DecisionEngine
@@ -124,6 +125,12 @@ async def test_dashboard_reads_need_the_admin_token(client, path):
     assert (await client.get("/kavach/health")).status_code == 200
 
 
+async def test_health_says_when_this_server_started(client):
+    health = (await client.get("/kavach/health")).json()
+    assert health["ok"] is True and health["started_at"] <= time.time()
+    assert create_app().state.started_at >= health["started_at"]  # another server process, a later start
+
+
 async def test_mismatched_product_fields_are_refused(client):
     sneaky = {**SHORT_PUT, "product_id": 52001}  # PEPEUSD id with an in-lane put symbol
     assert (await client.post("/v2/orders", json=sneaky, headers=RIYA)).status_code == 400
@@ -149,3 +156,61 @@ async def test_sse_frames_replay_history_then_ping_when_idle():
     finally:
         await stream.aclose()
     assert bus.subscriber_count == 0
+
+
+async def test_sse_resumes_after_the_last_event_id():
+    bus = EventBus()
+    for n in range(3):
+        bus.publish("decision", {"n": n})
+    stream = sse_lines(bus, is_disconnected=_never_disconnected, heartbeat=0.01, last_event_id=2)
+    try:
+        assert await anext(stream) == "retry: 2000\n\n"
+        assert (await anext(stream)).startswith("id: 3\nevent: decision\n")  # 1 and 2 are not sent again
+        assert await asyncio.wait_for(anext(stream), timeout=2) == ": ping\n\n"
+    finally:
+        await stream.aclose()
+
+
+async def test_the_events_route_reads_last_event_id(monkeypatch):
+    seen = {}
+
+    async def fake_lines(bus, *, is_disconnected, last_event_id=None, epoch=None, **_):
+        seen["last"], seen["epoch"] = last_event_id, epoch
+        yield "retry: 2000\n\n"
+
+    monkeypatch.setattr("kavach.gateway.app.sse_lines", fake_lines)
+    app = create_app()
+    app.state.gateway = type("G", (), {"bus": EventBus()})()
+    app.state.admin_token = "admin-secret"
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://kavach") as client:
+        for header, expected in (("41", 41), ("junk", None)):
+            await client.get("/kavach/events", headers={"Last-Event-ID": header, **ADMIN})
+            assert seen["last"] == expected
+        await client.get("/kavach/events?last_event_id=57", headers=ADMIN)  # a stream the dashboard reopened
+        assert seen["last"] == 57
+        await client.get("/kavach/events?last_event_id=57", headers={"Last-Event-ID": "60", **ADMIN})
+        assert seen["last"] == 60  # the browser's own reconnect knows the later id
+        epoch = seen["epoch"]
+        await client.get("/kavach/events", headers={"Last-Event-ID": f"{epoch}:12", **ADMIN})
+        assert seen["last"] == 12
+        await client.get("/kavach/events", headers={"Last-Event-ID": "1700000000.000000:12", **ADMIN})
+        assert seen["last"] is None  # an id from a server process that has gone: start again
+
+
+def test_resume_after_trusts_only_this_process():
+    assert resume_after("1797.5:41", "1797.5") == 41
+    assert resume_after("41", "1797.5") == 41
+    assert resume_after("1700.0:41", "1797.5") is None
+    assert [resume_after(v, "1797.5") for v in ("", "junk", "1797.5:")] == [None, None, None]
+
+
+async def test_sse_ids_carry_the_epoch():
+    bus = EventBus()
+    bus.publish("decision", {"n": 1})
+    stream = sse_lines(bus, is_disconnected=_never_disconnected, heartbeat=0.01, epoch="1797.5")
+    try:
+        assert await anext(stream) == "retry: 2000\n\n"
+        assert (await anext(stream)).startswith("id: 1797.5:1\nevent: decision\n")
+    finally:
+        await stream.aclose()
