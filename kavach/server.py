@@ -3,9 +3,11 @@
     uv run uvicorn kavach.server:app --port 8080
 
 KAVACH_VENUE picks where allowed orders go: ``testnet`` signs and forwards to Delta India testnet (needs keys and a
-whitelisted Indian IP), ``dryrun`` answers offline and never trades, ``auto`` uses testnet when keys are set and dry run
-otherwise. This module is the composition root: later phases add the replay venue, the watcher, the ladder and the
-scenarios here, outside the gateway package, so the order path never imports them.
+whitelisted Indian IP), ``paper`` fills a simulated account on Delta India's live public prices (no keys), ``dryrun``
+answers offline and never trades, ``auto`` uses testnet when keys are set and dry run otherwise.
+
+This module is the composition root: the replay venue, the watcher, the ladder, the scenarios and the console are
+wired here, outside the gateway package, so the order path never imports them.
 """
 
 from __future__ import annotations
@@ -55,6 +57,8 @@ from kavach.state.feed import DeltaStateFeed, market_symbols
 from kavach.venue.base import Venue
 from kavach.venue.delta_testnet import DeltaTestnetVenue
 from kavach.venue.dryrun import DryRunVenue
+from kavach.venue.live_market import PRODUCTION_SOURCE, TESTNET_SOURCE, LiveMarket
+from kavach.venue.paper import PaperVenue, drive_paper, feed_live_state
 from kavach.venue.replay import ReplayVenue
 from kavach.venue.replay_driver import REPLAY_START, ReplayClock, build_replay_venue, drive, owner_fills
 from kavach.watch.api import create_watch_router
@@ -65,6 +69,9 @@ from kavach.watch.run import WatchConfig, Watcher
 log = logging.getLogger("kavach.server")
 
 STATE_PUBLISH_SECONDS = 1.0
+MARKET_PUBLISH_SECONDS = 2.0
+# Paper prices come from REST polls every 1.5 s, not a socket: allow a few missed polls before the gate fails safe.
+PAPER_STALE_SECONDS = 8.0
 
 DRYRUN_MARKS = {
     "BTCUSD": Decimal("90000"),
@@ -88,6 +95,9 @@ def choose_venue(settings: Settings, *, clock: Callable[[], float] | None = None
             settings.delta_api_secret.get_secret_value(),
         )
         return DeltaTestnetVenue(rest)
+    if mode == "paper":
+        # Unsigned public reads of production market data only (rule 1): this client has no keys to sign with.
+        return PaperVenue(LiveMarket(DeltaRest(settings.public_data_base_url), source=PRODUCTION_SOURCE))
     if mode == "dryrun":
         return DryRunVenue(default_catalog(), marks=DRYRUN_MARKS)
     if mode == "replay":
@@ -137,14 +147,17 @@ async def build_service(
 def build_state(
     settings: Settings, store: EntityStore, venue: Venue, *, clock: Callable[[], float] = time.time
 ) -> StateCache:
-    """A live or replayed venue must keep the state fresh; the offline dry run has no feed, so staleness does not
-    apply. On the replay the stale limit is in replayed seconds, so it scales with the speed."""
-    replay = isinstance(venue, ReplayVenue)
+    """A live, paper or replayed venue must keep the state fresh; the offline dry run has no feed, so staleness does
+    not apply. On the replay the stale limit is in replayed seconds, so it scales with the speed; paper prices come
+    from polls, so their limit allows a few missed polls."""
+    paper = isinstance(venue, PaperVenue)
+    replay = isinstance(venue, ReplayVenue) and not paper
+    stale_after = settings.kavach_stale_after_seconds * (settings.replay_speed if replay else 1)
     return StateCache(
         clock=clock,
         product_lookup=store.product,
         inr_per_usd=Decimal(str(settings.inr_per_usd)),
-        stale_after=settings.kavach_stale_after_seconds * (settings.replay_speed if replay else 1),
+        stale_after=max(stale_after, PAPER_STALE_SECONDS) if paper else stale_after,
         require_feed=isinstance(venue, DeltaTestnetVenue | ReplayVenue),
     )
 
@@ -169,6 +182,37 @@ async def publish_state(service: GatewayService, interval: float = STATE_PUBLISH
         await asyncio.sleep(interval)
         service.bus.publish("state", state_event(service))
         service.bus.publish("metrics", metrics_event(service))
+
+
+async def publish_market(market: LiveMarket, service: GatewayService, interval: float = MARKET_PUBLISH_SECONDS) -> None:
+    """The console's watchlist, every couple of seconds (the gate reads its marks from the state cache, not this)."""
+    while True:
+        await asyncio.sleep(interval)
+        service.bus.publish("market", market.snapshot())
+
+
+def build_market(settings: Settings, service: GatewayService) -> LiveMarket | None:
+    """Live prices for the console (and, on paper, for the gate). On paper the venue's own feed; on testnet a
+    display-only feed of testnet's public tickers (the gate follows the testnet sockets); none offline or on the replay.
+    """
+    venue = service.venue
+    if isinstance(venue, PaperVenue):
+        market = venue.live
+        market.listeners.append(lambda quotes: feed_live_state(service.state, quotes))
+        return market
+    if isinstance(venue, DeltaTestnetVenue):
+        return LiveMarket(DeltaRest(settings.delta_base_url), source=TESTNET_SOURCE, option_underlyings=())
+    return None
+
+
+async def prime_market(market: LiveMarket | None) -> None:
+    """One poll before serving, so the first orders are not refused for want of a price."""
+    if market is None:
+        return
+    try:
+        await market.refresh_perps()
+    except Exception as exc:  # the polls retry; until then risk-increasing orders fail safe
+        log.warning("live prices not loaded at start-up: %s", type(exc).__name__)
 
 
 def start_testnet_feed(settings: Settings, service: GatewayService) -> list[asyncio.Task[None]]:
@@ -248,23 +292,28 @@ async def load_forecaster(watcher: Watcher, kind: str) -> None:
     watcher.set_forecaster(await asyncio.to_thread(build_forecaster, kind))
 
 
-def seed_testnet_stress(service: GatewayService, watcher: Watcher, *, hours: int = 26) -> list[asyncio.Task[None]]:
-    """Prime the stress baseline with the last day of testnet mark candles (unsigned public reads)."""
+def seed_live_stress(service: GatewayService, watcher: Watcher, *, hours: int = 26) -> list[asyncio.Task[None]]:
+    """Prime the stress baseline with the last day of mark candles (unsigned public reads): testnet's on testnet,
+    Delta India's on paper."""
     venue = service.venue
-    if not isinstance(venue, DeltaTestnetVenue):
+    if isinstance(venue, DeltaTestnetVenue):
+        rest, where = venue.rest, "testnet"
+    elif isinstance(venue, PaperVenue):
+        rest, where = venue.live.rest, "Delta India"
+    else:
         return []
     symbol = watcher.config.stress_symbol
 
     async def run() -> None:
         end = int(time.time())
         try:
-            candles = await venue.rest.get_candles(f"MARK:{symbol}", "1m", end - hours * 3600, end)
+            candles = await rest.get_candles(f"MARK:{symbol}", "1m", end - hours * 3600, end)
         except Exception as exc:  # the watch still runs; the z-score just waits for live history
-            log.warning("stress baseline not seeded from testnet: %s", exc)
+            log.warning("stress baseline not seeded from %s: %s", where, exc)
             return
         closes: Iterable[tuple[float, float]] = [(float(c["time"]), float(c["close"])) for c in candles]
         await asyncio.to_thread(watcher.seed_stress, closes)
-        log.info("stress baseline seeded with %d testnet minutes of %s", len(candles), symbol)
+        log.info("stress baseline seeded with %d %s minutes of %s", len(candles), where, symbol)
 
     return [asyncio.create_task(run())]
 
@@ -334,7 +383,19 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
                 alert_lang=resolved.alert_lang,
             )
             replay_tasks: list[asyncio.Task[None]] = []
-            if isinstance(service.venue, ReplayVenue):
+            market = build_market(resolved, service)
+            if market is not None and isinstance(service.venue, DeltaTestnetVenue):
+                stack.push_async_callback(market.rest.aclose)  # a display-only feed has its own client
+            await prime_market(market)
+            app.state.market = market
+            app.state.settings = resolved
+            live_tasks: list[asyncio.Task[None]] = []
+            if market is not None:
+                live_tasks += [asyncio.create_task(market.run()), asyncio.create_task(publish_market(market, service))]
+            if isinstance(service.venue, PaperVenue):
+                service.venue.on_fill = owner_fills(service.state, default=RIYA_ID)
+                live_tasks.append(asyncio.create_task(drive_paper(service.venue)))
+            elif isinstance(service.venue, ReplayVenue):
                 service.venue.on_fill = owner_fills(service.state, default=RIYA_ID)
                 watcher.seed_stress(service.venue.market.closes(REPLAY_START - 24 * 3600, REPLAY_START))
                 replay_tasks.append(asyncio.create_task(drive(service.venue, service.state)))
@@ -359,9 +420,10 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
                 asyncio.create_task(alerts.run()),
                 *telegram_tasks(notifier, service, ladder),
                 *replay_tasks,
+                *live_tasks,
                 *([asyncio.create_task(keeper.run())] if keeper is not None else []),
                 *start_testnet_feed(resolved, service),
-                *seed_testnet_stress(service, watcher),
+                *seed_live_stress(service, watcher),
             ]
             stack.push_async_callback(_stop_tasks, tasks)
             log.info(
