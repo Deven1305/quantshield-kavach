@@ -147,3 +147,29 @@ async def test_the_collar_refuses_a_typod_price_on_a_perpetual_only():
     assert reasons(await service.place_order(fleet, typo)) == []
     option = {**SHORT_PUT, "limit_price": "100"}  # far under the option's mark: options are not collared
     assert reasons(await service.place_order(RIYA_ID, option)) == []
+
+
+async def test_a_check_decides_like_the_gate_but_changes_nothing():
+    service, _ = make()
+    typo = {"product_symbol": "BTCUSD", "size": 1, "side": "buy", "order_type": "limit_order", "limit_price": "123600"}
+    check = service.check_order("fleet", typo)
+    assert check is not None and not check.decision.allow
+    assert check.decision.reasons == (R.PRICE_OUTSIDE_COLLAR,) and check.context.price_dev_bps == 300
+    assert service.bus.recent("decision") == [] and service.state.snapshot("fleet").pace_1m == 0
+    assert service.venue.calls == []  # nothing reached the venue
+    fine = service.check_order("fleet", {**typo, "limit_price": "120000"})
+    assert fine.decision.allow and service.state.snapshot("fleet").pace_1m == 0
+    sent = await service.place_order("fleet", typo)  # the real path agrees with the check
+    assert reasons(sent) == [R.PRICE_OUTSIDE_COLLAR]
+    assert service.check_order("nobody", typo) is None
+    assert service.check_order("fleet", {**typo, "product_symbol": "NOPE"}) is None
+
+
+async def test_a_check_never_spends_a_throttle_token():
+    spent = []
+    service, _ = make()
+    service.throttle = lambda key: spent.append(key) or True
+    service.store.update_principal("fleet", lane_mode="L2_THROTTLE")
+    order = {"product_symbol": "BTCUSD", "size": 1, "side": "buy", "order_type": "limit_order", "limit_price": "120000"}
+    assert service.check_order("fleet", order).decision.allow and spent == []
+    assert reasons(await service.place_order("fleet", order)) == [R.THROTTLED] and spent == ["fleet"]

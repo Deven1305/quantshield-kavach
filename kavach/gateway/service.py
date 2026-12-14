@@ -105,6 +105,17 @@ def leverage_x100(value: Any) -> int:
 ThrottleCheck = Callable[[str], bool]
 
 
+@dataclass(frozen=True)
+class OrderCheck:
+    """The gate's answer for an order that was only checked, with what it was judged on."""
+
+    decision: Decision
+    context: OrderContext
+    product: Product
+    principal: PrincipalRecord
+    state: StateSnapshot
+
+
 class GatewayService:
     def __init__(
         self,
@@ -170,6 +181,7 @@ class GatewayService:
         *,
         owner_2fa_ok: bool = False,
         extra_pace: int = 0,
+        dry: bool = False,
     ) -> OrderContext:
         lane = principal.lane
         size = whole_number(order, "size") if action in ORDER_ACTIONS else 0
@@ -192,7 +204,8 @@ class GatewayService:
         collar = self.collar_bps if action in ORDER_ACTIONS and product.contract_type in COLLARED_KINDS else 0
         hour = datetime.fromtimestamp(self._clock(), IST).hour
         throttled = bool(
-            self.throttle
+            not dry  # a check must not spend the key's throttle tokens
+            and self.throttle
             and action in ORDER_ACTIONS
             and principal.lane_mode == "L2_THROTTLE"
             and not risk_reducing
@@ -407,6 +420,26 @@ class GatewayService:
             reply=reply,
         )
         return result
+
+    def check_order(
+        self, principal_id: str, order: Mapping[str, Any], *, state: StateSnapshot | None = None
+    ) -> OrderCheck | None:
+        """The gate's decision for an order without sending it. Nothing is recorded, forwarded, counted or published,
+        and no throttle token is spent, so an owner can try an order, or a what-if ``state``, before a bot sends it.
+        None when the product or the key is unknown."""
+        product = self.product_for(order)
+        principal = self.store.principal(principal_id)
+        if product is None or principal is None:
+            return None
+        snapshot = state if state is not None else self.state.snapshot(principal_id)
+        decision, ctx = self._decide(
+            principal,
+            "PlaceOrder",
+            product,
+            lambda: self.build_context(principal, product, "PlaceOrder", order, snapshot, dry=True),
+            unassessable=self.unassessable("PlaceOrder", product, snapshot),
+        )
+        return OrderCheck(decision=decision, context=ctx, product=product, principal=principal, state=snapshot)
 
     async def place_order(self, principal_id: str, body: Mapping[str, Any]) -> GatewayResult:
         return await self._check_and_forward(
