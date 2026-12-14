@@ -16,7 +16,7 @@ Primary sources
 | Use | REST base URL | Private WebSocket | Public WebSocket |
 |---|---|---|---|
 | Testnet (ALL our trading) | `https://cdn-ind.testnet.deltaex.org` | `wss://socket-ind.testnet.deltaex.org` | `wss://socket-ind-pub.testnet.deltaex.org` |
-| Production (public GET market data ONLY, never with keys) | `https://api.india.delta.exchange` | `wss://socket.india.delta.exchange` | `wss://public-socket.india.delta.exchange` |
+| Production (public GET market data; signed GETs only with a read-only key, never an order) | `https://api.india.delta.exchange` | `wss://socket.india.delta.exchange` | `wss://public-socket.india.delta.exchange` |
 
 - Testnet website: testnet.delta.exchange (also reachable as demo.delta.exchange, where testnet API keys are managed). Testnet keys work only on testnet; production keys only on production.
 - Delta Global (`api.delta.exchange`) is a different exchange. Do not use it.

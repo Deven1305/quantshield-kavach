@@ -96,4 +96,4 @@ bot. The **Impact for Delta** page works this through with your own assumptions.
 [Going live](docs/GOING_LIVE.md) · [Demo script](docs/DEMO_SCRIPT.md) · [Delta API notes](docs/DELTA_API_NOTES.md) ·
 [Decisions](docs/DECISIONS.md) · [Progress](docs/PROGRESS.md).
 
-Tests: `uv run pytest -q` (more than 540 tests); the replay end to end: `uv run pytest -m replay`.
+Tests: `uv run pytest -q` (560 tests); the replay end to end: `uv run pytest -m replay`.

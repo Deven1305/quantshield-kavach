@@ -215,3 +215,33 @@ Facts behind these decisions, with sources, are in `docs/RESEARCH_LOG.md`.
   - react-router (a dependency for nine routes);
   - a server-rendered site;
   - keeping one long page.
+
+## 2026-12-15: a pre-trade check, and reading the trader's real account
+
+- **Decisions:**
+  - A dry-run check of any order (`check_order`) behind a "Check an order" page. It explains every control, suggests a
+    safer order the gate re-checks and passes, offers a hedge, warns from the live book and option smile, and runs
+    what-ifs on a copy of the state.
+  - Rule 1 is narrowed, not dropped. Orders still go only to testnet. On real Delta India KAVACH may sign GETs with a
+    read-only key, to show the trader's real account.
+- **Why:** the prototype guidelines (and the organisers' answers) ask for Delta's real APIs with our own key, live
+  data, and real code that places, resizes, hedges or blocks orders, while real-money trades are not required. A
+  judge must be able to change an input and see the decision change.
+- **How the read-only path is held:**
+  - the client is built read-only and refuses non-GET;
+  - the signer allows production only for a GET from such a client, and only `api.india.delta.exchange`;
+  - Delta enforces the key's Read Data permission;
+  - tests cover all three refusals.
+- **Alternatives:**
+  - testnet only (no real account in the journey);
+  - a trading key on production (real money at risk, which the organisers say is not required).
+
+## 2026-12-15: one public link without a new auth system
+
+- **Decision:** `npm run start` serves the built console with the same server-side proxy as development. A public
+  host must be named in `KAVACH_PUBLIC_HOSTS`; it goes behind a Cloudflare tunnel from the laptop, or on a VM in India.
+- **Why:** the submission needs a link judges can open and use straight away, and Delta's keys only work from a
+  whitelisted Indian IP. Reusing the proxy keeps the admin token off the browser with no new login code.
+- **Alternatives:**
+  - serving the app from FastAPI with a passcode session (a change to the gateway's auth, more to review);
+  - a hosted platform abroad (its IP cannot be whitelisted).

@@ -103,7 +103,11 @@ overshoots and grows the delta the other way does not; a new short put does not.
   - console: `GET /kavach/console/status` (venue, price source, alert channel, 2FA set up, collar), `GET /kavach/market`
     (live watchlist), `GET /kavach/account` (paper account, or testnet balances, positions and open orders, read at most
     every 10 s), `POST /kavach/console/order` and `/cancel` (the order ticket: as an API key, through the same gate),
-    `GET /kavach/desk`, `POST /kavach/desk/start`, `/stop` and `/mistake` (the sample desk on live prices).
+    `GET /kavach/desk`, `POST /kavach/desk/start`, `/stop` and `/mistake` (the sample desk on live prices),
+    `POST /kavach/console/check` (the pre-trade check: the gate's decision for an order that is not sent, each control
+    with its numbers, a safer order, a hedge, the live market's warnings, what-ifs), `GET /kavach/console/impact`,
+    `GET /kavach/market/options` (the live BTC option chain), `GET /kavach/account/live` (the trader's real Delta
+    India account, read with a read-only key).
 - Bus topics on `/kavach/events`: `decision` (with `limit_price`, `price_dev_bps`, `collar_bps`), `state`, `metrics`,
   `market` (every 2 s), `watch`, `ladder`, `action`, `alert`, `approval`, `herd`, `mandate`, `scenario`.
 - Venues (`KAVACH_VENUE`): `testnet` (signed, Delta India testnet), `paper` (a simulated account filled on Delta India's

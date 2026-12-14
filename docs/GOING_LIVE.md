@@ -8,7 +8,9 @@ runs on two real environments:
 | `KAVACH_VENUE=paper` | **Live** Delta India prices (unsigned public reads) | Filled on a simulated account at the live bid and ask | None |
 | `KAVACH_VENUE=testnet` | **Live** Delta India testnet (its marks follow the real index) | **Real** orders on Delta's matching engine, with test funds | Testnet trading key, whitelisted IP |
 
-The one thing it does not do is sign orders for Delta's production exchange. That is deliberate. Rule 1 of this
+On real Delta India it **reads** your account with a read-only key (balances, positions, orders, fills) and shows it in
+the console; the client refuses anything but GET and the signer refuses any production write, with tests. The one thing
+it does not do is sign orders for Delta's production exchange. That is deliberate. Rule 1 of this
 project (testnet only for anything signed, proven by a unit test) keeps real money out of a hackathon build. Lifting it
 is a reviewed code change with the safeguards below, never a setting someone flips by accident.
 
