@@ -109,11 +109,11 @@ r = requests.post("http://localhost:8080/v2/orders",
             KAVACH sits between your trading bots and Delta. It checks every order against limits learned from how that bot normally trades, refuses what is out of line with a reason, and freezes a key or flattens a position when the market turns.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
-            <a href="#/app/overview" className="btn btn-primary px-5 py-3 text-base no-underline">
-              Open the console <Icon name="arrowRight" size={16} />
+            <a href="#/app/check" className="btn btn-primary px-5 py-3 text-base no-underline">
+              <Icon name="shieldCheck" size={16} /> Check an order, live
             </a>
-            <a href="#/app/bots" className="btn px-5 py-3 text-base no-underline">
-              <Icon name="terminal" size={16} /> Connect a bot
+            <a href="#/app/overview" className="btn px-5 py-3 text-base no-underline">
+              Open the console <Icon name="arrowRight" size={16} />
             </a>
           </div>
           <div className="faint mt-6 flex flex-wrap gap-x-5 gap-y-2 text-[0.84rem]">

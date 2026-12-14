@@ -10,9 +10,15 @@ type NavItem = { path: string; label: string; icon: string; badge?: (ctx: { appr
 
 export const NAV: { group: string; items: NavItem[] }[] = [
   {
+    group: "Trade safely",
+    items: [
+      { path: "/app/check", label: "Check an order", icon: "shieldCheck" },
+      { path: "/app/overview", label: "Overview", icon: "home" },
+    ],
+  },
+  {
     group: "Monitor",
     items: [
-      { path: "/app/overview", label: "Overview", icon: "home" },
       { path: "/app/activity", label: "Order activity", icon: "activity" },
       { path: "/app/portfolio", label: "Portfolio", icon: "wallet" },
       { path: "/app/markets", label: "Markets", icon: "candles" },
@@ -22,15 +28,18 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     group: "Protect",
     items: [
       { path: "/app/bots", label: "Bots & keys", icon: "bot", badge: (c) => c.restricted },
-      { path: "/app/guardrails", label: "Guardrails", icon: "shieldCheck" },
+      { path: "/app/guardrails", label: "Guardrails", icon: "sliders" },
       { path: "/app/alerts", label: "Alerts & approvals", icon: "bell", badge: (c) => c.approvals },
     ],
   },
+  { group: "For Delta", items: [{ path: "/app/impact", label: "Impact for Delta", icon: "trendUp" }] },
   { group: "Lab", items: [{ path: "/app/simulations", label: "Crash replays", icon: "play" }] },
   { group: "System", items: [{ path: "/app/system", label: "System health", icon: "pulse" }] },
 ];
 
 export const TITLES: Record<string, { title: string; subtitle: string }> = {
+  "/app/check": { title: "Check an order", subtitle: "What the trader does, what KAVACH sees, the decision, why, and the action." },
+  "/app/impact": { title: "Impact for Delta", subtitle: "What this prototype measured, and what it means for the exchange." },
   "/app/overview": { title: "Overview", subtitle: "Everything KAVACH is protecting, live." },
   "/app/activity": { title: "Order activity", subtitle: "Every order your bots sent, and what KAVACH decided." },
   "/app/portfolio": { title: "Portfolio", subtitle: "The account behind the keys: equity, positions, orders, fills." },
