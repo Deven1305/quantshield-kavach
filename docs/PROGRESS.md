@@ -203,8 +203,8 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 - Security pass: no `.env` and no secret in any commit of the history (scanned for bot tokens, private keys, cloud keys
   and assigned secrets); `.env` is ignored; signing refuses production hosts (unit test); every dashboard route but
   `/kavach/health` needs the admin token (tests); the dev server keeps the admin token on the server side.
-- Attribution check: every commit is authored and committed by Deven1305; no assistant name, co-author line or
-  "generated with" line in any commit, tag, PR title or body, or tracked file; GitHub lists one contributor.
+- Attribution check: every commit is authored and committed by Deven1305; no assistant name and no tool or co-author
+  attribution in any commit, tag, PR title or body, or tracked file; GitHub lists one contributor.
 - Demo pack (outside the repository): the demo guide PDF with screenshots, the voice-over script, the screenshots, and
   the narrated recording (Plan B).
 - Known: the laptop must be on mains power for the demo; after pulling new dashboard code, restart `npm run dev`.
