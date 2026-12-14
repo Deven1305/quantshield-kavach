@@ -19,9 +19,9 @@ Two facts decide where it can run:
 1. Create an Ubuntu VM in an India region with a fixed public IP. Add that IP to both Delta keys.
    - AWS Mumbai (`ap-south-1`) with an Elastic IP: new accounts get $100 of credit for six months, enough for the
      event. AWS asks for a card at sign-up.
-   - Azure for Students gives $100 with a student email and no card. Each student subscription may deploy only to
-     five regions Microsoft assigns, so check that one of them is in India first: Policy > Assignments > "Allowed
-     resource deployment regions".
+   - Azure for Students gives $100 with a student email and no card, but a student subscription may deploy only to a
+     few regions Microsoft picks. Check that one is in India first: Policy > Assignments > "Allowed resource
+     deployment regions".
    - A 2 vCPU, 2 to 4 GB machine is enough. Set a billing alert, and delete the VM after the event.
 2. Install Python 3.12 with uv, Node 20.19 or newer, and git. Clone the repository, run `uv sync` and
    `uv run python -m kavach.tools.setup_env`, then paste your Delta keys into `.env`.
