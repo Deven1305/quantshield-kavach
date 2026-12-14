@@ -74,6 +74,7 @@ export const AgentPanel = memo(function AgentPanel({
   onStart: () => void;
 }) {
   const since = s2.startedAt ?? 0;
+  const held = approvals.filter((a) => a.principal === AGENT); // other keys' approvals are on the ladder
   const reached = decisions.filter(
     (d) => d.principal === AGENT && !d._replay && d.decision === "allow" && NEW_ORDERS.has(d.action) && d.ts >= since - 1,
   ).length;
@@ -136,11 +137,11 @@ export const AgentPanel = memo(function AgentPanel({
               </div>
               <div className="rounded-xl border border-[var(--line)] bg-[rgba(11,18,34,0.6)] px-3 py-2">
                 <div className="eyebrow">Waiting for the owner</div>
-                <div className="text-2xl font-extrabold tabular-nums">{approvals.length}</div>
+                <div className="text-2xl font-extrabold tabular-nums">{held.length}</div>
               </div>
             </div>
           ) : null}
-          {approvals.map((a) => (
+          {held.map((a) => (
             <div key={a.id} className="appear flex flex-wrap items-center gap-2 rounded-xl border border-[rgba(251,179,21,0.45)] bg-[rgba(251,179,21,0.07)] px-3 py-2.5">
               <Icon name="lock" size={16} className="text-[var(--warning)]" />
               <span className="text-sm">
