@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { type BusEvent, getJSON, isScenarioEvent, postJSON, subscribe } from "./api";
+import { AgentPanel } from "./components/AgentPanel";
 import { DecisionFeed } from "./components/DecisionFeed";
 import { DriftPanel } from "./components/DriftPanel";
 import { Header } from "./components/Header";
@@ -16,6 +17,7 @@ const POLL_MS = 2000;
 export default function App() {
   const [state, dispatch] = useReducer(reduce, initialState);
   const [ladder, setLadder] = useState<any>({ modes: {}, heartbeat: null });
+  const [approvals, setApprovals] = useState<any[]>([]);
   const [speed, setSpeed] = useState(60);
   const [toast, setToast] = useState<string | null>(null);
   const [focus, setFocus] = useState<Which | null>(null);
@@ -74,6 +76,7 @@ export default function App() {
       getJSON<any>("/kavach/ladder")
         .then(setLadder)
         .catch(() => undefined);
+      getJSON<any[]>("/kavach/approvals").then(setApprovals).catch(() => undefined);
       getJSON<any>("/kavach/scenarios/s1")
         .then((s) => dispatch({ type: "s1-running", value: Boolean(s.running) }))
         .catch(() => undefined);
@@ -103,6 +106,7 @@ export default function App() {
     [speed],
   );
   const startS1 = useCallback(() => void start("s1"), [start]);
+  const startS2 = useCallback(() => void start("s2"), [start]);
   const stop = useCallback(async () => {
     const r = await postJSON("/kavach/scenarios/s1/stop", {});
     setToast(r.status === 202 ? "Stopping the replay at its next minute" : "The replay was not running");
@@ -140,6 +144,7 @@ export default function App() {
           </div>
           <div className="col-span-12 flex min-w-0 flex-col gap-4 xl:col-span-4">
             <LadderPanel modes={modes} />
+            <div ref={refs.s2} className="scroll-mt-24"><AgentPanel s2={state.s2} approvals={approvals} decisions={state.decisions} focus={focus === "s2"} onStart={startS2} /></div>
           </div>
         </div>
       </main>
