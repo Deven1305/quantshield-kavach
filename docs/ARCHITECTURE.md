@@ -88,9 +88,18 @@ overshoots and grows the delta the other way does not; a new short put does not.
 - Delta-compatible: `POST/PUT/DELETE /v2/orders`, `DELETE /v2/orders/all`, `POST /v2/orders/batch`, `GET /v2/orders`,
   `GET /v2/positions`, `GET /v2/positions/margined`, `GET /v2/products`, `GET /v2/tickers[/{symbol}]`,
   `POST /v2/products/{id}/orders/leverage`, `POST /v2/positions/close_all`.
-- KAVACH: `GET /kavach/events` (SSE), `GET /kavach/metrics`, `GET /kavach/keys`, `GET /kavach/lanes/{key}/card`,
-  `POST /kavach/lanes/{key}/approve`, `POST /kavach/lanes/{key}/edit`, `POST /kavach/approvals/{id}` (TOTP),
-  `POST /kavach/resume/{key}` (TOTP), `POST /kavach/scenarios/{name}/start|stop`, `GET /kavach/scenarios/{name}/result`.
+- KAVACH (all but `/kavach/health` need the admin token):
+  - gateway: `GET /kavach/health` (venue, `started_at`), `GET /kavach/events` (SSE; ids are `epoch:seq` and a dashboard
+    resumes with `Last-Event-ID` or `?last_event_id=`), `GET /kavach/metrics`, `GET /kavach/keys`,
+    `GET /kavach/decisions`, `GET /kavach/approvals`, `POST /kavach/approvals/{id}` (TOTP);
+  - lanes: `GET /kavach/lanes`, `GET /kavach/lanes/{key}/card`, `GET /kavach/lanes/{key}/history`,
+    `POST /kavach/lanes/{key}/learn`, `POST /kavach/lanes/{key}/edit`, `POST /kavach/lanes/{key}/approve` (TOTP);
+  - watch and ladder: `GET /kavach/watch`, `GET /kavach/watch/{key}/history`, `POST /kavach/watch/{key}/alpha`,
+    `GET /kavach/ladder`, `POST /kavach/keys/{key}/resume` (TOTP), `POST /kavach/keys/{key}/mode`;
+  - scenarios: `POST /kavach/scenarios/s1` (`speed`, `pace_from`), `POST /kavach/scenarios/s1/stop`,
+    `GET /kavach/scenarios/s1`, `POST /kavach/scenarios/s2`, `POST /kavach/scenarios/s3`, `GET /kavach/scenarios/last`
+    (each scenario's last run, as published);
+  - alerts: `GET /kavach/alerts`.
 - Denied: HTTP 403 `{"success": false, "error": {"code": "KAVACH_BLOCKED", "reasons": [...], "lane_version": N}}`.
 - Auth: bots send `kavach-key: <local token>`; the dashboard uses a separate admin token.
 
