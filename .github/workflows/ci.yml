@@ -41,3 +41,28 @@ jobs:
 
       - name: Unit tests (testnet, replay and latency benchmarks never run in CI)
         run: uv run pytest -q -m "not testnet and not replay and not bench"
+
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 20
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20.20.2" # Vite 8 needs ^20.19 or >=22.12; the same Node as our laptops
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install the locked dependencies
+        run: npm ci
+
+      - name: Type-check and build
+        run: npm run build
