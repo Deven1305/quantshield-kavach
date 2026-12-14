@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { type BusEvent, getJSON, isScenarioEvent, postJSON, subscribe } from "./api";
+import { DecisionFeed } from "./components/DecisionFeed";
+import { DriftPanel } from "./components/DriftPanel";
 import { Header } from "./components/Header";
 import { KpiRow } from "./components/KpiRow";
 import { ScenarioOne } from "./components/ScenarioOne";
@@ -129,6 +131,8 @@ export default function App() {
         <div className="grid grid-cols-12 gap-4">
           <div className="col-span-12 flex min-w-0 flex-col gap-4 xl:col-span-8">
             <div ref={refs.s1} className="scroll-mt-24"><ScenarioOne s1={state.s1} focus={focus === "s1"} onStart={startS1} /></div>
+            <DriftPanel watch={state.watch} />
+            <DecisionFeed decisions={state.decisions} />
           </div>
           <div className="col-span-12 flex min-w-0 flex-col gap-4 xl:col-span-4">
           </div>
