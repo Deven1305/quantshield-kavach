@@ -19,6 +19,7 @@ export type Live = {
   keys: any[];
   status: any;
   account: any;
+  liveAccount: any;
   desk: any;
   equity: { ts: number; value: number }[];
   refresh: () => void;
@@ -59,6 +60,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const [keys, setKeys] = useState<any[]>([]);
   const [status, setStatus] = useState<any>(null);
   const [account, setAccount] = useState<any>(null);
+  const [liveAccount, setLiveAccount] = useState<any>(null);
   const [desk, setDesk] = useState<any>(null);
   const [equity, setEquity] = useState<{ ts: number; value: number }[]>([]);
   const [toast, setToast] = useState<string | null>(null);
@@ -132,6 +134,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       .catch(() => undefined);
     if (tick.current % Math.round(SLOW_POLL_MS / POLL_MS) === 1) {
       getJSON<any>("/kavach/console/status").then(ok(setStatus)).catch(() => undefined);
+      // the trader's real Delta India account (read-only); the server reads it at most every 10 s
+      getJSON<any>("/kavach/account/live").then(ok(setLiveAccount)).catch(() => undefined);
     }
   }, []);
 
@@ -178,6 +182,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       keys,
       status,
       account,
+      liveAccount,
       desk,
       equity,
       refresh: poll,
@@ -192,7 +197,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       openTicket: (seed?: TicketSeed) => setTicket(seed ?? {}),
       closeTicket: () => setTicket(null),
     }),
-    [state, ladder, approvals, keys, status, account, desk, equity, poll, toast, speed, focus, startScenario, stopReplay, ticket],
+    [state, ladder, approvals, keys, status, account, liveAccount, desk, equity, poll, toast, speed, focus, startScenario, stopReplay, ticket],
   );
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;
 }

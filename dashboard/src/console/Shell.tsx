@@ -123,7 +123,7 @@ function KillSwitch() {
 }
 
 function Sidebar({ path }: { path: string }) {
-  const { state, approvals, keys } = useLive();
+  const { state, approvals, keys, liveAccount } = useLive();
   const modes = useModes();
   const restricted = keys.filter((k) => (modes[k.id] ?? "NORMAL") !== "NORMAL").length;
   const pending = approvals.filter((a) => a.status === "pending").length;
@@ -163,6 +163,10 @@ function Sidebar({ path }: { path: string }) {
           </div>
           <div className="faint mt-0.5 text-[0.74rem] leading-snug">{venue.detail}</div>
           {!state.connected ? <div className="mt-1 text-[0.74rem] font-semibold text-[var(--warning)]">Reconnecting to the server…</div> : null}
+          <div className="mt-1.5 flex items-center gap-1.5 text-[0.72rem]">
+            <span className="dot" style={{ background: liveAccount?.available ? "var(--good)" : "var(--text-tertiary)" }} />
+            <span className="faint">{liveAccount?.available ? "Your Delta account: read-only" : liveAccount?.error ? `Your Delta account: ${liveAccount.error}` : "Your Delta account: not connected"}</span>
+          </div>
         </div>
         <KillSwitch />
       </div>

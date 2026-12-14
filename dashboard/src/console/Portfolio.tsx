@@ -16,11 +16,99 @@ function Money({ value, rate, sign = false }: { value: number | null | undefined
   );
 }
 
+/** The trader's real Delta India account, read with a read-only key: KAVACH never trades on it. */
+function RealAccount() {
+  const { liveAccount } = useLive();
+  if (!liveAccount) return null;
+  if (!liveAccount.available) {
+    return (
+      <div className="result flex flex-wrap items-center gap-2 text-[0.84rem]">
+        <Icon name="key" size={16} className="text-[var(--brand)]" />
+        <b>Your real Delta India account</b>
+        <span className="muted">
+          {liveAccount.error
+            ? `could not be read (${liveAccount.error}): check the read-only key and that this machine's IP is whitelisted on it.`
+            : "is not connected. Add a read-only key (Read Data permission) as DELTA_READ_API_KEY and DELTA_READ_API_SECRET in .env to see your real balances and positions here."}
+        </span>
+      </div>
+    );
+  }
+  const positions: any[] = liveAccount.positions ?? [];
+  const fills: any[] = liveAccount.fills ?? [];
+  const orders: any[] = liveAccount.open_orders ?? [];
+  return (
+    <Card icon="wallet" title="Your Delta India account" subtitle="Read with a read-only key, refreshed every 10 s. KAVACH never places an order here." right={<Pill tone="good" icon="lock">read-only</Pill>} bodyClassName="p-4">
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div>
+          <div className="eyebrow mb-1.5">Wallets</div>
+          {(liveAccount.wallets ?? []).length ? (
+            <table className="table">
+              <tbody>
+                {liveAccount.wallets.map((w: any) => (
+                  <tr key={w.asset}>
+                    <td className="font-semibold">{w.asset}</td>
+                    <td className="text-right tabular-nums">{w.balance}</td>
+                    <td className="faint text-right tabular-nums">{w.available ?? "–"} free</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="faint text-sm">No balance on this account.</p>
+          )}
+        </div>
+        <div>
+          <div className="eyebrow mb-1.5">Positions ({positions.length})</div>
+          {positions.length ? (
+            <table className="table">
+              <tbody>
+                {positions.map((p: any) => (
+                  <tr key={p.symbol}>
+                    <td className="font-semibold">{p.symbol}</td>
+                    <td className={`text-right tabular-nums ${p.size > 0 ? "up" : "down"}`}>{p.size}</td>
+                    <td className="faint text-right tabular-nums">{price(p.entry)}</td>
+                    <td className={`text-right tabular-nums ${(p.upl_usd ?? 0) >= 0 ? "up" : "down"}`}>{p.upl_usd === null ? "–" : usd(p.upl_usd, { sign: true })}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="faint text-sm">No open positions.</p>
+          )}
+          <p className="faint mt-1 text-xs">{orders.length} open orders</p>
+        </div>
+        <div>
+          <div className="eyebrow mb-1.5">Latest fills</div>
+          {fills.length ? (
+            <table className="table">
+              <tbody>
+                {fills.slice(0, 6).map((f: any, i: number) => (
+                  <tr key={`${f.order_id}-${i}`}>
+                    <td className="font-semibold">{f.symbol}</td>
+                    <td>
+                      <SideText side={f.side} size={f.size} />
+                    </td>
+                    <td className="text-right tabular-nums">{price(f.price)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="faint text-sm">No recent fills.</p>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 export function Portfolio() {
   const { account, equity, state, keys, openTicket, notify, refresh } = useLive();
   if (!account?.available) {
     const venue = VENUES[state.venue ?? ""];
     return (
+      <>
+      <RealAccount />
       <Card icon="wallet" title="No exchange account on this server" subtitle={venue ? `${venue.label}: ${venue.detail}` : undefined}>
         <Empty icon="wallet" title="Run on live prices or on testnet to see an account">
           {account?.error
@@ -28,6 +116,7 @@ export function Portfolio() {
             : "Start the server with KAVACH_VENUE=paper for a paper account on Delta India's live prices, or with testnet keys for the real testnet account."}
         </Empty>
       </Card>
+      </>
     );
   }
   const rate = account.inr_per_usd ?? 85;
@@ -50,6 +139,8 @@ export function Portfolio() {
 
   return (
     <>
+      <RealAccount />
+      <div className="eyebrow -mb-2">{paper ? "KAVACH's paper account on live prices" : "The testnet account KAVACH trades on"}</div>
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         <Kpi icon="wallet" label={paper ? "Paper equity" : "Wallet balance"} value={usd(account.equity_usd ?? account.balance_usd)} foot={rupees((account.equity_usd ?? account.balance_usd ?? 0) * rate)} />
         <Kpi
