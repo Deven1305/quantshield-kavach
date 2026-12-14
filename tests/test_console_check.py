@@ -92,9 +92,10 @@ async def test_the_check_explains_refuses_and_suggests(tmp_path):
             typo = await check(client, limit_price="48307")  # 3% through the mark
             assert typo["verdict"] == "blocked" and typo["reasons"] == ["PRICE_OUTSIDE_COLLAR"]
             collar = next(c for c in typo["controls"] if c["key"] == "collar")
-            assert collar["status"] == "fail" and "3.00% through the mark" in collar["detail"]
+            assert collar["status"] == "fail" and "3.00% through the mark 46,900.0" in collar["detail"]
             alt = typo["alternative"]
-            assert alt["kind"] == "resize" and Decimal(alt["order"]["limit_price"]) <= Decimal(str(MARK * 1.02))
+            assert alt["kind"] == "resize" and alt["order"]["limit_price"] == "46900.5"  # the best ask, not the edge
+            assert "best ask" in alt["changes"][0]
 
             fat = await check(client, size=5000, limit_price="40000")
             assert "SIZE_ABOVE_LANE" in fat["reasons"]

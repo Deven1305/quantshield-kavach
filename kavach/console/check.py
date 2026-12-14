@@ -95,6 +95,17 @@ def _pct(bps: float) -> str:
     return f"{bps / 100:.2f}%"
 
 
+def _price(value: Decimal | float) -> str:
+    """A price with the decimals that matter: 47,081.0, 1,465.40, 57.739."""
+    number = float(value)
+    digits = 1 if abs(number) >= 1000 else 2 if abs(number) >= 100 else 3 if abs(number) >= 1 else 6
+    return f"{number:,.{digits}f}"
+
+
+def _contracts(n: int) -> str:
+    return f"{n:,} contract" + ("" if n == 1 else "s")
+
+
 # ---------------------------------------------------------------------- what-ifs
 
 
@@ -172,7 +183,7 @@ def explain(check: OrderCheck, order: Mapping[str, Any]) -> list[dict[str, Any]]
             "key": "size",
             "name": "Order size",
             "breached": ctx.size > lane.max_size,
-            "detail": f"{ctx.size:,} contracts asked; the lane allows {lane.max_size:,}",
+            "detail": f"{_contracts(ctx.size)} asked; the lane allows {lane.max_size:,}",
         },
         _collar_row(ctx, order, mark),
         {
@@ -241,7 +252,7 @@ def _collar_row(ctx: Any, order: Mapping[str, Any], mark: Decimal | None) -> dic
     if mark is None:
         return row | {"detail": "no live mark yet to measure the price against"}
     through = f"{_pct(ctx.price_dev_bps)} through" if ctx.price_dev_bps else "not through"
-    return row | {"detail": f"limit {order.get('limit_price')} is {through} the mark {mark:f}; "
+    return row | {"detail": f"limit {order.get('limit_price')} is {through} the mark {_price(mark)}; "
                             f"the collar allows {_pct(ctx.collar_bps)}"}  # fmt: skip
 
 
@@ -303,13 +314,20 @@ def safer_order(
                 changes.append(f"size {int(alt['size']):,} → {fit:,} contracts (keeps net delta inside the cap)")
                 alt["size"] = fit
             if R.PRICE_OUTSIDE_COLLAR in left:
+                # The price the trader most likely meant: the live touch (the best ask for a buy, the best bid for a
+                # sell), which fills now at a fair price; without a book, half-way inside the collar. Never the
+                # collar's edge: a live mark moves between the check and the send.
                 mark = current.state.market.mark(product.symbol)
                 if mark is None:
                     return None
-                edge = Decimal(current.context.collar_bps) / 10_000
-                bound = mark * (1 + edge) if side == "buy" else mark * (1 - edge)
-                price = round_to_tick(product, bound, side=side)
-                changes.append(f"limit {alt.get('limit_price')} → {price} (inside the {edge * 100:g}% collar)")
+                touch = _touch(market, product.symbol, side)
+                half = Decimal(current.context.collar_bps) / 20_000
+                fair = touch if touch is not None else mark * (1 + half if side == "buy" else 1 - half)
+                price = round_to_tick(product, fair, side=side)
+                where = "the best ask" if side == "buy" else "the best bid"
+                changes.append(
+                    f"limit {alt.get('limit_price')} → {price} ({where if touch is not None else 'inside the collar'})"
+                )
                 alt["limit_price"] = price
             if R.ORDER_TYPE_NOT_IN_LANE in left and alt.get("order_type") == "market_order":
                 touch = _touch(market, product.symbol, side)
