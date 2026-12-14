@@ -101,6 +101,8 @@ class FakeGateway:
         self.store = type(
             "S", (), {"principal": staticmethod(lambda key: None), "product": staticmethod(lambda s: None)}
         )()
+        view = type("V", (), {"mark": staticmethod(lambda symbol: None)})()
+        self.state = type("St", (), {"market_view": staticmethod(lambda: view)})()
 
 
 async def test_one_message_per_incident_per_key():
@@ -144,6 +146,17 @@ async def test_live_events_held_frozen_and_a_list_in_a_mandate_diff():
     diff = {"underlying": {"mandate": ["BTC"], "order": "PEPE"}, "leverage": {"mandate": "3x", "order": "20x"}}
     breach = Event(5, "mandate", 1000.0, {"kind": "breach", "strategy": "btc-3x-trend", "diff": diff})
     assert "left its mandate: underlying BTC -> PEPE; leverage 3x -> 20x." in (await dispatcher.handle(breach))["text"]
+
+
+async def test_an_l1_alert_reads_like_a_person_wrote_it():
+    """The watcher's raw floats become the digits that matter (seen in a dashboard rehearsal)."""
+    console = ConsoleNotifier(sink=lambda line: None)
+    dispatcher = AlertDispatcher(FakeGateway(), console, lang="en", window=600, clock=lambda: 1000.0)
+    numbers = {"p_value": 0.00022035729118883343, "top_feature": "upnl_slope_inr_min", "value": -14.368466,
+               "p10": -3.429917, "p90": 4.939314}  # fmt: skip
+    data = {"key": "riya-7f2a", "to_mode": "L1_NUDGE", "cause": "drift", "ts": 1760129439.0, "numbers": numbers}
+    alert = await dispatcher.handle(Event(1, "ladder", 1000.0, data))
+    assert "P&L slope (Rs/min) -14.4 (forecast -3.4 to 4.9), p = 0.0002." in alert["text"]
 
 
 TOKEN, CHAT = "123:secret-token", "4242"

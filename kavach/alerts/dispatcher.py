@@ -48,6 +48,34 @@ def _hhmm(ts: float) -> str:
     return (datetime.fromtimestamp(ts, UTC) + IST).strftime("%H:%M")
 
 
+FEATURES = {
+    "upnl_slope_inr_min": "P&L slope (Rs/min)",
+    "net_delta_btc": "net delta (BTC)",
+    "pace_1m": "pace (orders/min)",
+    "mean_size": "order size",
+    "cancel_ratio": "cancel ratio",
+    "error_rate": "error rate",
+}
+
+
+def _num(value: Any) -> str:
+    """A measured value as a person reads it on a phone: -14.4, not -14.368466."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return str(value)
+    if isinstance(value, int) or abs(value) >= 100:
+        return f"{value:.0f}"
+    return f"{value:.1f}" if abs(value) >= 1 else f"{value:.3f}"
+
+
+def _p(value: Any) -> str:
+    """A p-value with the digits that matter: 0.004, 0.0002, < 0.0001."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return str(value)
+    if value >= 0.001:
+        return f"{value:.3f}"
+    return f"{value:.4f}" if value >= 0.0001 else "< 0.0001"
+
+
 def _words(action: str) -> str:
     """A Cedar action name as the owner reads it: 'CloseAllPositions' -> 'close all positions'."""
     return re.sub(r"(?<!^)(?=[A-Z])", " ", action).lower()
@@ -126,13 +154,14 @@ class AlertDispatcher:
             numbers = data.get("numbers") or {}
             fields = self._who(key)
             if kind == "l1":
-                band = f"{numbers.get('p10', '?')} to {numbers.get('p90', '?')}"
+                band = f"{_num(numbers.get('p10', '?'))} to {_num(numbers.get('p90', '?'))}"
+                feature = str(numbers.get("top_feature"))
                 fields |= {
                     "since": _hhmm(data["ts"]),
-                    "feature": numbers.get("top_feature"),
-                    "value": numbers.get("value"),
+                    "feature": FEATURES.get(feature, feature),
+                    "value": _num(numbers.get("value")),
                     "band": band,
-                    "p_value": numbers.get("p_value"),
+                    "p_value": _p(numbers.get("p_value")),
                 }
             elif kind == "l2":
                 principal = self._gateway.store.principal(key)
@@ -169,7 +198,7 @@ class AlertDispatcher:
                 "day_loss_inr": max(0, -self._gateway.state.snapshot(key).day_pnl_inr),
                 "cap_inr": principal.lane.day_loss_cap_inr if principal else 0,
                 "since": _hhmm(incident["ts"]) if incident else _hhmm(data["ts"]),
-                "p_value": incident.get("p_value", "n/a"),
+                "p_value": _p(incident.get("p_value", "n/a")),
             }
             return "l4", key, fields
         if event.topic == "approval" and data.get("status") == "pending":
