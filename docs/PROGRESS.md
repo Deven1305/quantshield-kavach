@@ -209,20 +209,46 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
   the narrated recording (Plan B).
 - Known: the laptop must be on mains power for the demo; after pulling new dashboard code, restart `npm run dev`.
 
+## Phase 14: live market, paper trading and the product console
+
+- **Paper mode** (`KAVACH_VENUE=paper`, PR #12):
+  - the whole stack runs on Delta India's live public prices: 10 main perpetuals, plus the BTC options of the 3 nearest
+    expiries (179 products);
+  - a simulated account fills market orders at the live bid or ask, and resting limits when the live mark crosses them;
+  - prices are polled every 1.5 s (options every 4th poll, only after a good perpetual poll);
+  - if prices stop for 8 s the gate fails safe;
+  - production is touched only by unsigned public GETs.
+- **Console routes** (PR #12): status, market, account (paper, or testnet read at most every 10 s), an order ticket and
+  cancel through the same gate, and a sample desk.
+  - The desk quotes BTCUSD and ETHUSD on live prices and sends five classic bot mistakes on demand.
+  - It pauses while the ladder restricts its key.
+- **Price collar** (PR #13): `PRICE_OUTSIDE_COLLAR` refuses a limit more than 2% through the live mark on perpetuals
+  and futures (`KAVACH_PRICE_COLLAR_BPS`). Delta's own band is about 5%. Checked live: the desk's 3% "price typo" was
+  refused and its key stayed Normal.
+- **Product console** (PR #14): a landing page, and console pages (overview, order activity with a decision drawer,
+  portfolio, markets, bots and keys, guardrails, alerts and approvals, crash replays, system health), plus an order
+  ticket and a pause-all kill switch.
+  - Every number comes from the server.
+  - Verified in the browser on live prices: desk trading, a collar refusal, a fat finger taking the key to L3 with an
+    alert, a 2FA resume, a ticket refusal, and each page.
+- **Going live:** [GOING_LIVE.md](GOING_LIVE.md) answers whether KAVACH can protect real money, and what it takes.
+
 ## How to run
 
 - Install: `uv sync`
 - Unit tests: `uv run pytest -q` (testnet tests: `uv run pytest -m testnet`, needs `.env` and a whitelisted Indian IP)
 - Lint: `uv run ruff check . && uv run ruff format --check .`
 - Environment check: `uv run python -m kavach.tools.check_env` (prints status only, never a value)
-- Server: `uv run uvicorn kavach.server:app --port 8080` (`KAVACH_VENUE=dryrun` to stay offline)
+- Server: `uv run uvicorn kavach.server:app --port 8080` (`KAVACH_VENUE=paper` for live Delta India prices without keys,
+  `testnet` with keys, `dryrun` to stay offline)
 - Test bot against a running server: `uv run python -m kavach.sims.bots.test_bot --base-url http://127.0.0.1:8080`
 - Cedar latency benchmark: `uv run pytest -m bench -s` (on a quiet machine)
 - Scenarios: `uv run python -m kavach.sims.scenarios.s1_crash`, `uv run python -m kavach.agent.scripted_agent`
   (with the server running), `uv run python -m kavach.sims.scenarios.s3_marketplace`; the full replay test:
   `uv run pytest -m replay`
 - Replay server: `KAVACH_VENUE=replay uv run uvicorn kavach.server:app --port 8080` (REPLAY_SPEED sets the pace)
-- Dashboard: `cd dashboard`, `npm install`, `npm run dev`, open http://localhost:5173
+- Dashboard: `cd dashboard`, `npm install`, `npm run dev`, open http://localhost:5173 (landing page; the console is
+  at `#/app/overview`)
 - Latency table: `uv run python -m kavach.tools.latency` (add `--testnet 1000` for the upstream line)
 - End to end: `uv run pytest -m replay tests/test_e2e.py`
 - Lane card without a server: `uv run python -m kavach.lanes.cli learn --key riya-7f2a`
@@ -247,3 +273,7 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 - L3 and FROZEN_2FA cancel by contract type on the Delta account: one key per account is assumed.
 - Lane history lives in the same DuckDB file as the decision log (`data/kavach.duckdb` by default); delete it to start
   again from the seed lanes.
+- Paper mode needs internet: without it the gate fails safe for new risk (exits pass) and the crash replays still work.
+- The sample desk trades as the `fleet` key; on testnet its orders are real testnet orders (1 to 3 contracts).
+- The console's admin token is added by the dev server's proxy, which suits one laptop; a shared deployment needs a
+  real login and HTTPS (see GOING_LIVE.md).
