@@ -181,6 +181,10 @@ async def run_s1(
     storm = {"a_sent": 0, "a_fills": 0, "b_sent": 0}
     worst = {"a": 0.0, "b": 0.0}
     last_seq, first_alarm, first_stress = 0, None, None
+    if publish is not None:  # the facts the dashboard draws: Riya's cap, the account size, when the storm comes
+        facts = {"cap_inr": store.principal(RIYA_ID).lane.day_loss_cap_inr, "storm_at": config.timeout[0]}
+        facts |= {"capital_inr": round(config.capital_usd * config.inr_per_usd), "start": config.start}
+        publish("scenario", {**facts, "end": config.end, "scenario": "s1_crash", "kind": "config"})
     t = config.start
     while t <= config.end:
         clock.now = t
@@ -214,6 +218,10 @@ async def run_s1(
             last_seq = event.seq
             if event.topic == "decision":
                 watcher.sampler.observe_decision(event.data)
+                if publish is not None and event.data.get("principal") == RIYA_ID:
+                    # Bot B's orders for the dashboard's feed, as scenario events: on the server's "decision" topic the
+                    # live ladder and watcher would take them for the live key's orders
+                    publish("scenario", {**event.data, "scenario": "s1_crash", "kind": "decision"})
                 if event.data["decision"] == "deny":
                     result.blocked.update(event.data["reasons"])
                     result.blocked_orders += 1

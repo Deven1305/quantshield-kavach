@@ -4,6 +4,7 @@ with its own replay clock, not the live stack), publishing ``scenario`` events o
 
     POST /kavach/scenarios/s1   {"speed": 60, "pace_from": "20:40"}   start (409 while one runs)
     POST /kavach/scenarios/s1/stop                                     end the running replay where it is
+    GET  /kavach/scenarios/last                                        each scenario's last run, as it was published
     GET  /kavach/scenarios/s1                                         status, and the report when done
     POST /kavach/scenarios/s2   the scripted agent, as the agent's key, through this server's own gate
     POST /kavach/scenarios/s3   the Marketplace scenario, publishing its mandate events here
@@ -49,6 +50,9 @@ class ScenarioRunner:
         self._bus, self._loop = bus, loop
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        # each scenario's last run as published, so a dashboard that reloads mid-demo can draw it again (a run of
+        # scenario 1 is longer than the bus history)
+        self.runs: dict[str, list[dict[str, Any]]] = {}
         self.state: dict[str, Any] = {
             "running": False,
             "started_at": None,
@@ -62,8 +66,17 @@ class ScenarioRunner:
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    def record(self, topic: str, data: dict[str, Any]) -> None:
+        """Publish a scenario's event and keep it with its run. Call it on the server's loop."""
+        event = self._bus.publish(topic, data)
+        scenario = data.get("scenario")
+        if scenario:
+            if data.get("kind") == "start":
+                self.runs[scenario] = []
+            self.runs.setdefault(scenario, []).append(event.as_dict())
+
     def _publish(self, topic: str, data: dict[str, Any]) -> None:
-        self._loop.call_soon_threadsafe(self._bus.publish, topic, data)  # the bus lives on the server's loop
+        self._loop.call_soon_threadsafe(self.record, topic, data)  # the bus lives on the server's loop
 
     def start_s1(
         self,
@@ -85,7 +98,7 @@ class ScenarioRunner:
             "stopped": False,
         }
         self._stop.clear()
-        self._publish("scenario", {"scenario": "s1_crash", "kind": "start", "speed": speed})
+        self._publish("scenario", {"scenario": "s1_crash", "kind": "start", "speed": speed, "run": _run_id()})
 
         async def paced(t: float) -> None:
             self.state["replay_time"] = t
@@ -164,6 +177,10 @@ def create_scenario_router() -> APIRouter:
             raise KavachHTTPError(409, "SCENARIO_NOT_RUNNING", "scenario 1 is not running")
         return {"stopping": True}
 
+    @router.get("/last")
+    async def last_runs(request: Request) -> dict[str, Any]:
+        return {name: list(events) for name, events in _runner(request).runs.items()}
+
     @router.get("/s1")
     async def status(request: Request) -> dict[str, Any]:
         return dict(_runner(request).state)
@@ -173,20 +190,21 @@ def create_scenario_router() -> APIRouter:
         token = getattr(request.app.state, "agent_token", None)
         if not token:
             raise KavachHTTPError(400, "AGENT_KEY_NOT_SET", "set agent-01 in KAVACH_CLIENT_KEYS to run the agent")
-        bus: EventBus = request.app.state.gateway.bus
-        app = request.app
+        runner, app = _runner(request), request.app
 
         async def run() -> None:
-            bus.publish("scenario", {"scenario": "s2_agent", "kind": "start"})
+            runner.record("scenario", {"scenario": "s2_agent", "kind": "start", "run": _run_id()})
             transport = httpx.ASGITransport(app=app)
             headers = {"kavach-key": token}
+            done: list[dict[str, Any]] = []
+
+            def step(s: dict[str, Any]) -> None:
+                done.append(s)
+                runner.record("scenario", {**s, "scenario": "s2_agent", "kind": "step", "index": len(done)})
+
             async with httpx.AsyncClient(transport=transport, base_url="http://kavach", headers=headers) as http:
-                steps = await run_script(
-                    build_server(http),
-                    echo=False,
-                    on_step=lambda s: bus.publish("scenario", {"scenario": "s2_agent", "kind": "step", **s}),
-                )
-            bus.publish("scenario", {"scenario": "s2_agent", "kind": "result", "steps": len(steps)})
+                steps = await run_script(build_server(http), echo=False, on_step=step)
+            runner.record("scenario", {"scenario": "s2_agent", "kind": "result", "steps": len(steps)})
 
         _keep(request, asyncio.create_task(run()))
         return {"started": True}
@@ -194,19 +212,24 @@ def create_scenario_router() -> APIRouter:
     @router.post("/s3", status_code=202)
     async def start_s3(request: Request) -> dict[str, Any]:
         bus: EventBus = request.app.state.gateway.bus
+        runner = _runner(request)
 
         async def run() -> None:
-            bus.publish("scenario", {"scenario": "s3_marketplace", "kind": "start"})
+            runner.record("scenario", {"scenario": "s3_marketplace", "kind": "start", "run": _run_id()})
             result = await run_s3(publish_bus=bus, metrics=request.app.state.gateway.metrics)
             summary = {"mandate": result.mandate, "breach": result.breach, "subscribers": result.subscribers}
-            bus.publish(
-                "scenario", {"scenario": "s3_marketplace", "kind": "result", "report": report_s3(result), **summary}
-            )
+            done = {"scenario": "s3_marketplace", "kind": "result", "report": report_s3(result), **summary}
+            runner.record("scenario", done)
 
         _keep(request, asyncio.create_task(run()))
         return {"started": True}
 
     return router
+
+
+def _run_id() -> str:
+    """Tells one run's start from another's, so a start event the dashboard sees twice does not clear the panel."""
+    return f"{time.time():.3f}"
 
 
 def _keep(request: Request, task: asyncio.Task[None]) -> None:
