@@ -197,7 +197,17 @@ class AlertDispatcher:
         self._last_sent[(key, kind)] = now
         text = render(kind, fields, self.lang)
         outcome = await self.notifier.send(text, BUTTONS[self.lang], key=key, kind=kind)
-        alert = {"ts": now, "key": key, "kind": kind, "lang": self.lang, "text": text, "fields": fields, **outcome}
+        buttons = list(BUTTONS[self.lang])  # as the owner's phone shows them under the message
+        alert = {
+            "ts": now,
+            "key": key,
+            "kind": kind,
+            "lang": self.lang,
+            "text": text,
+            "buttons": buttons,
+            "fields": fields,
+        }
+        alert |= outcome
         self.sent.append(alert)
         self._gateway.bus.publish("alert", alert)
         return alert
