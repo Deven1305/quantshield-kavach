@@ -277,3 +277,6 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 - The sample desk trades as the `fleet` key; on testnet its orders are real testnet orders (1 to 3 contracts).
 - The console's admin token is added by the dev server's proxy, which suits one laptop; a shared deployment needs a
   real login and HTTPS (see GOING_LIVE.md).
+- The risk-reducing exception counts a cut in absolute net delta, so a key that is short BTC may buy a perpetual outside
+  its lane. The sample desk's mistakes pick a side that adds risk for this reason. See GOING_LIVE.md for the fix
+  proposed before real money.

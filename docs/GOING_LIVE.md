@@ -72,6 +72,10 @@ is a reviewed code change with the safeguards below, never a setting someone fli
    - Account-wide limits across all keys.
    - Periodic reconciliation of KAVACH's positions against Delta's.
    - A price sanity check against the index price.
+   - A tighter risk-reducing exception. Today an order that shrinks the position *or* the key's absolute net delta
+     passes every lane limit, so an exit is never blocked. It also lets a key that is short BTC buy a perpetual outside
+     its lane, because that cuts its net delta. For real money, limit the exception to the lane's own markets and to
+     orders that shrink a position.
 
 ## Legal and compliance (not legal advice)
 
