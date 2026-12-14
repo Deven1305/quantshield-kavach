@@ -233,6 +233,27 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
     alert, a 2FA resume, a ticket refusal, and each page.
 - **Going live:** [GOING_LIVE.md](GOING_LIVE.md) answers whether KAVACH can protect real money, and what it takes.
 
+## Phase 15: the trader's journey on Delta's real APIs (per the prototype guidelines)
+
+- **Check an order** (PR #15, #16). A dry-run check of any order runs the gate's real decision on live data:
+  - every control with its numbers;
+  - a safer order the gate re-checks and passes (resize, reprice at the live touch, limit instead of market, or a
+    reduce-only exit);
+  - a hedge at 80% of the delta cap;
+  - market warnings from Delta's live L2 book and option smile;
+  - what-ifs (position, day loss, market move) on a copy of the state.
+- **Impact for Delta** (PR #16): measured refusals and refused exposure, the crash backtest, and a projection with
+  visible, editable assumptions.
+- **The trader's real Delta India account, read-only** (PR #17): balances, positions, orders and fills in Portfolio,
+  and "use my real position" in the check. A read-only client plus a GET-only signer keep production to reads, with
+  tests.
+- `kavach.tools.setup_env` fills every local secret, so only the Delta keys are pasted by hand.
+- `npm run start` serves the built app for a public link: a tunnel or an Indian VM (docs/HOSTING.md).
+- A two-page README for the submission; the long one is docs/OVERVIEW.md.
+- 560 tests. Checked in the browser on live prices: a green light, a typo blocked with a safer order, near the cap
+  (resize 200 → 100 and a hedge of 500), the Impact page, and the real-account panel's "not connected" state.
+- Not checked here (needs your keys): real testnet orders, and reading a real account.
+
 ## How to run
 
 - Install: `uv sync`

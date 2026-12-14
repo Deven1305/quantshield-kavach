@@ -1,6 +1,8 @@
 # Demo script (7 minutes)
 
-Finals, Delta Exchange × Techfest (IIT Bombay), 17 Dec 2026. The demo has two halves:
+Delta Exchange × Techfest (IIT Bombay): prototypes are judged on 17 Dec 2026 and the top 10 present on 18 Dec, with
+7 minutes of live demo and 3 of questions. Judges may take the keyboard, so every page must work for their own inputs.
+The demo has two halves:
 - **live**: the console on Delta India's real-time prices, with a bot trading through KAVACH and making real mistakes;
 - **replayed**: three real incidents, replayed against the same gate.
 
@@ -28,11 +30,10 @@ A narrated recording of the same flow (`KAVACH_demo.mp4`) is Plan B.
 |---|---|---|---|---|
 | 0:00 | Deven | Landing page | Point at the live panel (BTC price from Delta) | "Retail traders on Delta now have bots, API keys and AI agents. They do not have a risk desk. KAVACH is that desk: one hop between the bot and the exchange." |
 | 0:30 | Deven | Landing, How it works | Scroll once | "The bot changes one URL and one header. Every order is checked in about a millisecond by a deterministic policy, not a model, against limits learned from how that bot normally trades." |
-| 1:00 | Shubham | Console, Overview | Click **Open console**, then **Bots & keys → Start desk** | "This desk trades BTC and ETH on Delta's live prices right now" (paper) or "on Delta testnet: those are real order ids" (testnet). Go back to the Overview: the order flow and the market ticking. |
-| 1:40 | Shubham | Bots & keys | Click **Price typo** | "A limit 3% through the market. Delta's own band is 5%, so Delta would take it. KAVACH's 2% collar refuses it, and the bot keeps trading." |
-| 2:00 | Shubham | Bots & keys, then phone | Click **Fat-finger size** | "Ten times its normal size: refused. A hard limit, so the safety ladder holds the key to risk-reducing orders only, the desk pauses, and the owner's phone gets the alert." Show the phone. |
-| 2:30 | Shubham | Bots & keys | **Resume** on the fleet card, type the code | "Only the owner's 2FA code brings it back." The desk resumes. |
-| 2:45 | Shubham | Order activity | Click the blocked row | "Every refusal explained in plain words, with the numbers the gate used: the limit, the price, the latency." |
+| 1:00 | Shubham | Check an order | Click **Check an order, live** | "One screen, the trader's whole journey: the order, what KAVACH sees on Delta's live market, the decision, why, and the action." A green light: every check passes with its numbers. |
+| 1:30 | Shubham | Check an order | Preset **Price typo** | "3% through the market: Delta's own band is 5%, so Delta would take it. KAVACH refuses it and offers the order the trader meant, at the best live price." Click **Place it**: accepted, with a real order id on testnet. |
+| 2:00 | Shubham | Check an order | Preset **Near the cap**, then drag the **market move** to −10% | "What-ifs: the same order against a bigger position, then a crash. The answer changes live: resize to 100 contracts, or hedge now." Hand the keyboard to a judge if they ask. |
+| 2:30 | Shubham | Bots & keys, phone | **Start desk**, then **Fat-finger size** | "A bot trading Delta's live prices through KAVACH. A fat finger is refused; the ladder restricts the key, the desk pauses, the phone gets the alert. Only the owner's 2FA brings it back." |
 | 3:05 | Dhruv | Crash replays | Pick **60×**, click **1 · The 10 Oct 2025 crash** | "The crash of 10 October 2025 on Delta's real BTC prices. The same short-strangle bot runs twice: Bot A goes straight to the venue, Bot B through KAVACH." |
 | 3:35 | Dhruv | Chart | Point at **L1 drift alarm**, then **L4 · Flatten** | "02:20: the bot leaves its forecast band; KAVACH nudges, then throttles. 02:41: the day-loss cap; it opted in to L4, so KAVACH flattens it in reduce-only slices." |
 | 4:05 | Dhruv | Chart, tiles | Point at the **liquidated** dot and **Orders KAVACH refused** | "At 02:45 the retry bug resends hedges: Bot A's duplicates go through, every one of Bot B's is refused. Bot A is liquidated at 02:50 and loses about Rs 71,800; Bot B about Rs 16,500." Press **Stop replay** if short of time. |
