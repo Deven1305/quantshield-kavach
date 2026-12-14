@@ -1,4 +1,4 @@
-"""The console routes on the composed server: status, market, account and the order ticket.
+"""The console routes on the composed server: status, market, account, the order ticket, and the sample desk.
 
 The paper venue is exercised end to end with Delta's public endpoints mocked (no network in tests): products, tickers
 and candles answer in the shapes Delta India sent on 14 Dec 2026.
@@ -122,3 +122,29 @@ async def test_paper_server_on_live_prices(tmp_path):
                 "/v2/orders", json=order | {"product_symbol": "SOLUSD"}, headers={"kavach-key": "tok-fleet"}
             )
             assert wrong.status_code == 403 and wrong.json()["error"]["reasons"] == ["SYMBOL_NOT_IN_LANE"]
+
+
+@respx.mock
+async def test_the_sample_desk_trades_through_the_gate_and_stops_clean(tmp_path):
+    mock_delta_public()
+    app = create_server_app(settings(kavach_venue="paper"), db=tmp_path / "kavach.duckdb")
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://kavach") as client:
+            assert (await client.get("/kavach/desk", headers=ADMIN)).json()["running"] is False
+            started = await client.post("/kavach/desk/start", json={"mistakes": False}, headers=ADMIN)
+            assert started.status_code == 202 and started.json()["running"] is True
+            desk = app.state.desk
+            bad = await client.post("/kavach/desk/mistake", json={"kind": "typo"}, headers=ADMIN)
+            assert bad.status_code == 400
+            leverage = (await client.post("/kavach/desk/mistake", json={"kind": "leverage_jump"}, headers=ADMIN)).json()
+            assert leverage["status"] == 403 and leverage["reasons"] == ["LEVERAGE_ABOVE_LANE"]
+            for kind, reason in (("fat_finger", "SIZE_ABOVE_LANE"), ("wrong_market", "SYMBOL_NOT_IN_LANE")):
+                outcome = await desk.mistake_once(kind)
+                assert outcome["status"] == 403 and reason in outcome["reasons"], outcome
+            assert desk.status()["refused"] >= 3
+            await asyncio.sleep(0.1)
+            stopped = await client.post("/kavach/desk/stop", headers=ADMIN)
+            assert stopped.status_code == 202 and stopped.json()["running"] is False
+            assert (await client.post("/kavach/desk/stop", headers=ADMIN)).status_code == 409
+            assert app.state.gateway.venue.open_orders == {}  # nothing left resting

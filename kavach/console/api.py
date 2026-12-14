@@ -5,6 +5,8 @@
 - ``GET /kavach/account``: the paper account, or the testnet account read from Delta.
 - ``POST /kavach/console/order`` and ``/cancel``: the order ticket. The order goes through the same gate as a bot's,
   as the key the owner picks; nothing here can skip a check.
+- ``GET /kavach/desk``, ``POST /kavach/desk/start``, ``/stop`` and ``/mistake``: the sample desk on live prices, and
+  one of the mistakes real bots make, sent through the gate when the owner clicks it.
 """
 
 from __future__ import annotations
@@ -18,6 +20,9 @@ from fastapi.responses import JSONResponse
 from kavach.console.account import account_view
 from kavach.gateway.app import KavachHTTPError, json_body, require_admin
 from kavach.gateway.service import GatewayService
+from kavach.sims.bots.live_desk import MISTAKES, LiveDesk
+from kavach.sims.principals import FLEET_ID
+from kavach.venue.replay import ReplayVenue
 
 ORDER_TYPES = ("limit_order", "market_order")
 MAX_TICKET_SIZE = 1_000_000  # a sanity bound on the form; the lane's own size limit is the real check
@@ -67,6 +72,10 @@ def ticket_order(body: dict[str, Any]) -> dict[str, Any]:
         if body.get(flag):
             order[flag] = True
     return order
+
+
+def _desk(request: Request) -> LiveDesk | None:
+    return getattr(request.app.state, "desk", None)
 
 
 def create_console_router() -> APIRouter:
@@ -122,5 +131,42 @@ def create_console_router() -> APIRouter:
             raise KavachHTTPError(400, "bad_request", "id must be an order id") from exc
         result = await _service(request).cancel_order(principal, order)
         return JSONResponse({"status": result.status_code, "response": result.payload})
+
+    @router.get("/desk")
+    async def desk_status(request: Request) -> dict[str, Any]:
+        desk = _desk(request)
+        return desk.status() if desk is not None else {"running": False, "principal": FLEET_ID}
+
+    @router.post("/desk/start", status_code=202)
+    async def desk_start(request: Request) -> dict[str, Any]:
+        service = _service(request)
+        if isinstance(service.venue, ReplayVenue) and service.venue.name == "replay":
+            raise KavachHTTPError(409, "REPLAY_VENUE", "the sample desk needs live prices; this server runs the replay")
+        body = await json_body(request)
+        desk = _desk(request)
+        if desk is not None and desk.running:
+            return desk.status()
+        desk = LiveDesk(service, mistakes=body.get("mistakes") is True)
+        request.app.state.desk = desk
+        desk.start()
+        return desk.status()
+
+    @router.post("/desk/mistake")
+    async def desk_mistake(request: Request) -> dict[str, Any]:
+        desk = _desk(request)
+        if desk is None or not desk.running:
+            raise KavachHTTPError(409, "DESK_NOT_RUNNING", "start the sample desk first")
+        kind = (await json_body(request)).get("kind")
+        if kind not in MISTAKES:
+            raise KavachHTTPError(400, "bad_request", f"kind must be one of {list(MISTAKES)}")
+        return await desk.mistake_once(kind)
+
+    @router.post("/desk/stop", status_code=202)
+    async def desk_stop(request: Request) -> dict[str, Any]:
+        desk = _desk(request)
+        if desk is None or not desk.running:
+            raise KavachHTTPError(409, "DESK_NOT_RUNNING", "the sample desk is not running")
+        await desk.stop()
+        return desk.status()
 
     return router
