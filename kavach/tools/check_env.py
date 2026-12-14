@@ -35,6 +35,9 @@ REQUIRED_VARIABLES = (
     "totp_secret",
 )
 OPTIONAL_VARIABLES = (
+    "delta_read_api_key",
+    "delta_read_api_secret",
+    "delta_read_base_url",
     "delta_api_key_b",
     "delta_api_secret_b",
     "public_data_base_url",
