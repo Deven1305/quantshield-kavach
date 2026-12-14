@@ -109,6 +109,7 @@ async def test_one_message_per_incident_per_key():
     herd = Event(1, "herd", 1000.0, {"count": 10, "archetype": "options_seller", "tripped": "riya-7f2a"})
     first, again = await dispatcher.handle(herd), await dispatcher.handle(herd)
     assert first["channel"] == "console" and first["delivered"] and again is None
+    assert first["buttons"] == ["Resume (2FA)", "Keep paused", "Show report"]  # what the dashboard's phone draws
     assert len(console.sent) == 1 and "10 options_seller keys look like riya-7f2a" in console.sent[0]
     breach = Event(
         2,
