@@ -4,6 +4,7 @@ import { AgentPanel } from "./components/AgentPanel";
 import { AlertsPanel } from "./components/AlertsPanel";
 import { DecisionFeed } from "./components/DecisionFeed";
 import { DriftPanel } from "./components/DriftPanel";
+import { Guard } from "./components/Guard";
 import { Header } from "./components/Header";
 import { KpiRow } from "./components/KpiRow";
 import { LadderPanel } from "./components/LadderPanel";
@@ -138,19 +139,19 @@ export default function App() {
         toast={toast}
       />
       <main className="mx-auto flex max-w-[1880px] flex-col gap-4 px-5 pt-4 pb-10">
-        <KpiRow metrics={state.metrics} counts={state.counts} reasons={state.reasons} heartbeat={ladder.heartbeat} staleKeys={state.staleKeys} />
+        <Guard name="KPI row"><KpiRow metrics={state.metrics} counts={state.counts} reasons={state.reasons} heartbeat={ladder.heartbeat} staleKeys={state.staleKeys} /></Guard>
         <div className="grid grid-cols-12 gap-4">
           <div className="col-span-12 flex min-w-0 flex-col gap-4 xl:col-span-8">
-            <div ref={refs.s1} className="scroll-mt-24"><ScenarioOne s1={state.s1} focus={focus === "s1"} onStart={startS1} /></div>
-            <DriftPanel watch={state.watch} />
-            <DecisionFeed decisions={state.decisions} />
-            <LaneCard />
+            <div ref={refs.s1} className="scroll-mt-24"><Guard name="Scenario 1"><ScenarioOne s1={state.s1} focus={focus === "s1"} onStart={startS1} /></Guard></div>
+            <Guard name="Drift watch"><DriftPanel watch={state.watch} /></Guard>
+            <Guard name="Decision feed"><DecisionFeed decisions={state.decisions} /></Guard>
+            <Guard name="Lane card"><LaneCard /></Guard>
           </div>
           <div className="col-span-12 flex min-w-0 flex-col gap-4 xl:col-span-4">
-            <AlertsPanel alerts={state.alerts} />
-            <LadderPanel modes={modes} approvals={ladderApprovals} />
-            <div ref={refs.s2} className="scroll-mt-24"><AgentPanel s2={state.s2} approvals={approvals} decisions={state.decisions} focus={focus === "s2"} onStart={startS2} /></div>
-            <div ref={refs.s3} className="scroll-mt-24"><MarketplacePanel s3={state.s3} focus={focus === "s3"} onStart={startS3} /></div>
+            <Guard name="Owner alerts"><AlertsPanel alerts={state.alerts} /></Guard>
+            <Guard name="Safety ladder"><LadderPanel modes={modes} approvals={ladderApprovals} /></Guard>
+            <div ref={refs.s2} className="scroll-mt-24"><Guard name="Scenario 2"><AgentPanel s2={state.s2} approvals={approvals} decisions={state.decisions} focus={focus === "s2"} onStart={startS2} /></Guard></div>
+            <div ref={refs.s3} className="scroll-mt-24"><Guard name="Scenario 3"><MarketplacePanel s3={state.s3} focus={focus === "s3"} onStart={startS3} /></Guard></div>
           </div>
         </div>
       </main>
