@@ -20,24 +20,33 @@ from kavach.config import Settings
 REQUIRED_PACKAGES = ("cedarpy", "fastapi", "httpx", "websockets", "duckdb")
 OPTIONAL_PACKAGES = ("toto-models",)
 
-# What the live demo cannot run without. URL variables have safe testnet defaults, so they show as "default".
+# What KAVACH cannot run without. URL variables have safe testnet defaults, so they show as "default". Telegram is
+# optional (without it, alerts show on the console), and the testnet key only matters for venues that trade on Delta.
 REQUIRED_VARIABLES = (
     "delta_env",
     "delta_base_url",
     "delta_ws_url",
     "delta_ws_public_url",
-    "delta_api_key",
-    "delta_api_secret",
     "kavach_client_keys",
     "kavach_admin_token",
-    "telegram_bot_token",
-    "telegram_chat_id",
     "totp_secret",
 )
+TRADING_VARIABLES = ("delta_api_key", "delta_api_secret")
+# "auto" trades on testnet when the key is set and only dry-runs without it, so it needs the key to be useful.
+TRADING_VENUES = ("testnet", "auto")
+VENUE_HINTS = {
+    "testnet": "real orders on Delta India's testnet",
+    "paper": "a simulated account filled on Delta India's live prices",
+    "auto": "testnet with a key, otherwise a dry run",
+    "dryrun": "nothing is sent to Delta",
+    "replay": "the offline crash replay",
+}
 OPTIONAL_VARIABLES = (
     "delta_read_api_key",
     "delta_read_api_secret",
     "delta_read_base_url",
+    "telegram_bot_token",
+    "telegram_chat_id",
     "delta_api_key_b",
     "delta_api_secret_b",
     "public_data_base_url",
@@ -52,6 +61,7 @@ OPTIONAL_VARIABLES = (
     "kavach_watch_method",
     "kavach_price_collar_bps",
 )
+WIDTH = max(map(len, REQUIRED_VARIABLES + TRADING_VARIABLES + OPTIONAL_VARIABLES))
 
 # The template ships tokens like "change-me-1"; they work locally but must be replaced before the demo.
 PLACEHOLDER_MARKER = "change-me"
@@ -96,14 +106,21 @@ def main() -> int:
             where = ".".join(str(part) for part in problem["loc"]).upper() or "SETTINGS"
             print(f"              {where}: {problem['msg']}")
         return 2
-    print("testnet guard OK: signed traffic can only go to Delta India testnet")
+    print("testnet guard OK: orders can only be signed for Delta India testnet")
+    venue = settings.kavach_venue
+    print(f"venue         KAVACH_VENUE={venue} ({VENUE_HINTS.get(venue, venue)})")
 
-    for field in REQUIRED_VARIABLES:
+    trading = venue in TRADING_VENUES
+    for field in REQUIRED_VARIABLES + (TRADING_VARIABLES if trading else ()):
         status = variable_status(settings, field)
         ready = ready and status in ("present", "default")
-        print(f"variable      {field.upper():<22} {status}")
+        print(f"variable      {field.upper():<{WIDTH}} {status}")
+    if not trading:
+        for field in TRADING_VARIABLES:
+            note = f"not needed for KAVACH_VENUE={venue}"
+            print(f"variable      {field.upper():<{WIDTH}} {variable_status(settings, field)} ({note})")
     for field in OPTIONAL_VARIABLES:
-        print(f"variable      {field.upper():<22} {variable_status(settings, field)} (optional)")
+        print(f"variable      {field.upper():<{WIDTH}} {variable_status(settings, field)} (optional)")
 
     print("result        " + ("ready" if ready else "NOT READY: fix the items marked missing or placeholder"))
     return 0 if ready else 1

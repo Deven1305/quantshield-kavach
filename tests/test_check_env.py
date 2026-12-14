@@ -24,6 +24,10 @@ def isolated_settings(monkeypatch):
     monkeypatch.setitem(Settings.model_config, "env_file", None)
 
 
+def line(name: str, status: str) -> str:
+    return f"{name:<{check_env.WIDTH}} {status}"
+
+
 def run(monkeypatch, capsys, **env) -> tuple[int, str]:
     for name, value in env.items():
         monkeypatch.setenv(name, value)
@@ -38,23 +42,38 @@ def test_ready_when_everything_is_set_and_no_value_is_printed(monkeypatch, capsy
     assert "result        ready" in out
     for value in FAKE.values():
         assert value not in out
-    assert "DELTA_API_SECRET       present" in out
-    assert "DELTA_BASE_URL         default" in out
+    assert line("DELTA_API_SECRET", "present") in out
+    assert line("DELTA_BASE_URL", "default") in out
 
 
 def test_missing_keys_are_reported(monkeypatch, capsys):
     code, out = run(monkeypatch, capsys)
     assert code == 1
-    assert "DELTA_API_KEY          missing" in out
-    assert "DELTA_API_KEY_B        missing (optional)" in out
+    assert line("DELTA_API_KEY", "missing") in out
+    assert line("DELTA_API_KEY_B", "missing (optional)") in out
     assert "NOT READY" in out
 
 
 def test_template_placeholders_are_not_ready(monkeypatch, capsys):
     code, out = run(monkeypatch, capsys, **{**FAKE, "KAVACH_CLIENT_KEYS": "riya-7f2a:change-me-1"})
     assert code == 1
-    assert "KAVACH_CLIENT_KEYS     placeholder" in out
+    assert line("KAVACH_CLIENT_KEYS", "placeholder") in out
     assert "change-me-1" not in out
+
+
+def test_paper_needs_no_delta_key_and_telegram_is_optional(monkeypatch, capsys):
+    local = {k: v for k, v in FAKE.items() if not k.startswith(("DELTA_", "TELEGRAM_"))}
+    code, out = run(monkeypatch, capsys, KAVACH_VENUE="paper", **local)
+    assert code == 0 and "result        ready" in out
+    assert "KAVACH_VENUE=paper (a simulated account filled on Delta India's live prices)" in out
+    assert line("DELTA_API_KEY", "missing (not needed for KAVACH_VENUE=paper)") in out
+    assert line("TELEGRAM_BOT_TOKEN", "missing (optional)") in out
+
+
+def test_testnet_needs_the_delta_key(monkeypatch, capsys):
+    local = {k: v for k, v in FAKE.items() if not k.startswith("DELTA_")}
+    code, out = run(monkeypatch, capsys, KAVACH_VENUE="testnet", **local)
+    assert code == 1 and line("DELTA_API_SECRET", "missing") in out
 
 
 def test_production_url_is_refused_without_leaking_secrets(monkeypatch, capsys):
