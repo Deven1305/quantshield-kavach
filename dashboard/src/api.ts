@@ -3,6 +3,7 @@ export type BusEvent = { seq: number; topic: string; ts: number; data: Record<st
 
 export const TOPICS = [
   "decision", "state", "watch", "ladder", "action", "alert", "approval", "herd", "mandate", "scenario", "metrics",
+  "market",
 ] as const;
 
 export async function getJSON<T>(path: string): Promise<T> {
@@ -115,4 +116,46 @@ export function inr(value: number): string {
 /** Microseconds as milliseconds with two decimals. */
 export function ms(us: number | null | undefined): string {
   return us === undefined || us === null ? "–" : (us / 1000).toFixed(2);
+}
+
+/** A price with the decimals that matter: 46,911.5 · 1,457.13 · 57.323 · 0.000012. */
+export function price(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "–";
+  const abs = Math.abs(value);
+  const digits = abs >= 1000 ? 1 : abs >= 100 ? 2 : abs >= 1 ? 3 : abs >= 0.01 ? 4 : 6;
+  return value.toLocaleString("en-US", { minimumFractionDigits: Math.min(digits, 2), maximumFractionDigits: digits });
+}
+
+/** US dollars: $10,012.40 (or $478.9M with compact). */
+export function usd(value: number | null | undefined, { compact = false, sign = false } = {}): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "–";
+  const text = Math.abs(value).toLocaleString("en-US", {
+    notation: compact ? "compact" : "standard",
+    minimumFractionDigits: compact ? 0 : 2,
+    maximumFractionDigits: compact ? 1 : 2,
+  });
+  const prefix = value < 0 ? "-" : sign && value > 0 ? "+" : "";
+  return `${prefix}$${text}`;
+}
+
+/** A percentage Delta already sends in percent: -1.52%. */
+export function pct(value: number | null | undefined, digits = 2): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "–";
+  return `${value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
+}
+
+/** Rupees with Indian grouping and a sign when asked: ₹8,51,020 or -₹16,478. */
+export function rupees(value: number | null | undefined, sign = false): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "–";
+  const prefix = value < 0 ? "-" : sign && value > 0 ? "+" : "";
+  return `${prefix}₹${inr(Math.abs(value))}`;
+}
+
+/** "4 s ago", "3 min ago". */
+export function ago(ts: number | null | undefined, now = Date.now() / 1000): string {
+  if (!ts) return "–";
+  const s = Math.max(0, Math.round(now - ts));
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  return `${Math.round(s / 3600)} h ago`;
 }

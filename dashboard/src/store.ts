@@ -20,6 +20,25 @@ export type S1 = {
   stoppedAt: number | null;
 };
 export type S2 = { run: string | null; startedAt: number | null; steps: Row[]; done: boolean };
+export type Quote = {
+  symbol: string;
+  mark: number;
+  ts: number;
+  kind: string;
+  underlying: string;
+  last: number | null;
+  bid: number | null;
+  ask: number | null;
+  spot: number | null;
+  change_24h_pct: number | null;
+  high_24h: number | null;
+  low_24h: number | null;
+  volume_usd: number | null;
+  open_interest_usd: number | null;
+  funding_rate_pct: number | null;
+  tick: number | null;
+};
+export type Market = { source: string | null; age_seconds: number | null; errors?: number; quotes: Quote[] };
 export type S3 = { run: string | null; result: Row | null; running: boolean };
 
 export type State = {
@@ -33,6 +52,9 @@ export type State = {
   staleKeys: number | null;
   watch: Record<string, WatchPoint[]>;
   modes: Record<string, Mode>;
+  market: Market | null;
+  marks: Record<string, number[]>;
+  keyState: Record<string, Row>;
   alerts: Row[];
   s1: S1;
   s2: S2;
@@ -57,6 +79,9 @@ export const initialState: State = {
   staleKeys: null,
   watch: {},
   modes: {},
+  market: null,
+  marks: {},
+  keyState: {},
   alerts: [],
   s1: S1_EMPTY,
   s2: S2_EMPTY,
@@ -91,6 +116,17 @@ function addWatch(state: State, key: string, data: Row): State {
     ts: data.ts, p: data.p_value ?? null, alpha: data.alpha, features: data.features ?? null, stress: data.stress,
   };
   return { ...state, watch: { ...state.watch, [key]: [...series, point].slice(-600) } };
+}
+
+const SPARK = 90; // the last three minutes of a 2-second watchlist
+
+function addMarket(state: State, market: Market): State {
+  const marks = { ...state.marks };
+  for (const q of market.quotes ?? []) {
+    const series = marks[q.symbol] ?? [];
+    if (series.at(-1) !== q.mark || series.length < 2) marks[q.symbol] = [...series, q.mark].slice(-SPARK);
+  }
+  return { ...state, market, marks };
 }
 
 const dropReplay = (watch: State["watch"]) => Object.fromEntries(Object.entries(watch).filter(([k]) => !k.startsWith("replay:")));
@@ -165,8 +201,11 @@ function apply(state: State, event: BusEvent): State {
     case "state": {
       const principals: Row[] = data.principals ?? [];
       const stale = principals.filter((p) => p.stale).length;
-      return stale === state.staleKeys ? state : { ...state, staleKeys: stale };
+      const keyState = Object.fromEntries(principals.map((p) => [p.principal, p]));
+      return { ...state, staleKeys: stale, keyState };
     }
+    case "market":
+      return addMarket(state, data as Market);
     case "watch":
       return addWatch(state, data.key, data);
     case "ladder":
@@ -214,6 +253,9 @@ export function reduce(state: State, action: Action): State {
         metrics: state.metrics,
         modes: state.modes,
         staleKeys: state.staleKeys,
+        market: state.market,
+        marks: state.marks,
+        keyState: state.keyState,
         s1: { ...S1_EMPTY, running: state.s1.running },
       };
   }
