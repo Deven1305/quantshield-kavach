@@ -216,7 +216,7 @@ Facts behind these decisions, with sources, are in `docs/RESEARCH_LOG.md`.
   - a server-rendered site;
   - keeping one long page.
 
-## 2026-12-15: a pre-trade check, and reading the trader's real account
+## 2026-12-14: a pre-trade check, and reading the trader's real account
 
 - **Decisions:**
   - A dry-run check of any order (`check_order`) behind a "Check an order" page. It explains every control, suggests a
@@ -236,12 +236,15 @@ Facts behind these decisions, with sources, are in `docs/RESEARCH_LOG.md`.
   - testnet only (no real account in the journey);
   - a trading key on production (real money at risk, which the organisers say is not required).
 
-## 2026-12-15: one public link without a new auth system
+## 2026-12-14: one public link without a new auth system
 
 - **Decision:** `npm run start` serves the built console with the same server-side proxy as development. A public
-  host must be named in `KAVACH_PUBLIC_HOSTS`; it goes behind a Cloudflare tunnel from the laptop, or on a VM in India.
+  host must be named in `KAVACH_PUBLIC_HOSTS`. It runs on a VM in India (or the laptop as a backup) behind Tailscale
+  Funnel or an HTTPS proxy.
 - **Why:** the submission needs a link judges can open and use straight away, and Delta's keys only work from a
   whitelisted Indian IP. Reusing the proxy keeps the admin token off the browser with no new login code.
 - **Alternatives:**
   - serving the app from FastAPI with a passcode session (a change to the gateway's auth, more to review);
-  - a hosted platform abroad (its IP cannot be whitelisted).
+  - a hosted platform abroad (its IP cannot be whitelisted);
+  - a Cloudflare quick tunnel, dropped on 14 Dec: Cloudflare's docs say quick tunnels do not support Server-Sent Events,
+    which the console's live feed uses.

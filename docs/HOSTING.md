@@ -6,40 +6,80 @@ address:
 - the **web app** (`npm run start`, on 127.0.0.1:4173 and never the local network), which serves the built console
   and proxies `/kavach` and `/v2` to the server. It adds the admin token on its side, so the browser never sees it.
 
-Delta accepts API keys only from **whitelisted Indian IP addresses**. The server must therefore run on a machine whose
-public IP is on the key: your laptop at home or at the venue, or a cloud VM in India.
+Two facts decide where it can run:
+- **An Indian IP.** Delta accepts API keys only from whitelisted IP addresses in India. The server must run on a
+  machine whose public IP is on both keys. A cloud VM in India has a fixed one; a laptop's home and venue IPs differ
+  and can change.
+- **A live event stream.** The console streams decisions and alerts with Server-Sent Events, so the public address
+  must pass a stream through as it comes. Cloudflare's free quick tunnels (`trycloudflare.com`) buffer such streams
+  and the console would stop updating live: do not use them.
 
-## Option A: your laptop and a tunnel (free, quickest)
+## Option A (recommended): a small VM in India
 
-1. Prepare `.env` once: `uv run python -m kavach.tools.setup_env`, then paste your Delta keys and check with
+1. Create an Ubuntu VM in an India region with a fixed public IP. Add that IP to both Delta keys.
+   - AWS Mumbai (`ap-south-1`) with an Elastic IP: new accounts get $100 of credit for six months, enough for the
+     event. AWS asks for a card at sign-up.
+   - Azure for Students gives $100 with a student email and no card. Each student subscription may deploy only to
+     five regions Microsoft assigns, so check that one of them is in India first: Policy > Assignments > "Allowed
+     resource deployment regions".
+   - A 2 vCPU, 2 to 4 GB machine is enough. Set a billing alert, and delete the VM after the event.
+2. Install Python 3.12 with uv, Node 20.19 or newer, and git. Clone the repository, run `uv sync` and
+   `uv run python -m kavach.tools.setup_env`, then paste your Delta keys into `.env`.
+3. Run the server and the web app as services (systemd, or two tmux windows for the event):
+   ```bash
+   uv run uvicorn kavach.server:app --port 8080
+   cd dashboard && npm install && npm run start
+   ```
+4. Give it an HTTPS address, in either of two ways:
+   - **Tailscale Funnel** (free, no domain needed):
+     ```bash
+     curl -fsSL https://tailscale.com/install.sh | sh
+     sudo tailscale up
+     sudo tailscale funnel --bg 4173
+     ```
+     It prints `https://<machine>.<tailnet>.ts.net`. The first time, it asks you to allow Funnel on your tailnet.
+   - **Caddy** with a domain you own pointed at the VM: one line, `reverse_proxy 127.0.0.1:4173`. Open ports 80
+     and 443 only.
+5. Put the public host in `.env` as `KAVACH_PUBLIC_HOSTS` (for example `kavach.tail1234.ts.net`), then restart the
+   web app. Never open port 8080 or 4173 to the internet.
+
+## Option B (backup): your laptop and Tailscale Funnel
+
+Free, and the address stays the same. But the laptop must stay on, awake and online for the whole judging window, and
+Delta must have its current public IP whitelisted.
+1. Prepare `.env` once: `uv run python -m kavach.tools.setup_env`, paste your Delta keys, and check with
    `uv run python -m kavach.tools.check_env`.
 2. Start the server:
    ```powershell
    uv run uvicorn kavach.server:app --port 8080
    ```
-3. In `.env`, allow the tunnel's addresses: `KAVACH_PUBLIC_HOSTS=.trycloudflare.com`. Then start the web app:
+3. Install Tailscale from tailscale.com/download, sign in, and start Funnel:
+   ```powershell
+   tailscale funnel --bg 4173
+   ```
+4. In `.env`, set `KAVACH_PUBLIC_HOSTS` to the `<laptop>.<tailnet>.ts.net` name it printed. Then start the web app:
    ```powershell
    cd dashboard; npm install; npm run start
    ```
-4. Install Cloudflare's tunnel client once (`winget install --id Cloudflare.cloudflared`), then open a tunnel:
-   ```powershell
-   cloudflared tunnel --url http://127.0.0.1:4173
-   ```
-   It prints an `https://<random-words>.trycloudflare.com` address: that is the live link.
+Keep the laptop plugged in and set it never to sleep (Settings > System > Power).
 
-Keep the laptop plugged in and awake (Windows: Settings, Power, Screen and sleep: Never). The quick tunnel's address
-changes every time it starts. For a fixed address, use a named Cloudflare tunnel on a domain you own, or ngrok's
-reserved domain (then set `KAVACH_PUBLIC_HOSTS` to that domain).
+## Check the link before you share it
 
-## Option B: a small cloud VM in India
+- Open it on a phone on mobile data, not on your own Wi-Fi.
+- `curl -N https://<your-host>/kavach/events` must print `event: metrics` lines every few seconds. If they arrive in
+  bursts or not at all, something on the way buffers the stream.
+- "Blocked request. This host is not allowed" means the host is missing from `KAVACH_PUBLIC_HOSTS`.
+- `uv run python -m kavach.tools.check_env` on the server must say `ready`.
 
-Use any provider's Mumbai or Hyderabad region (AWS ap-south-1, Google asia-south1, Azure Central India). A 2 vCPU,
-4 GB machine is enough.
-1. Give it a static public IP and add that IP to your Delta API keys.
-2. Install Python 3.12 with uv, and Node 20.19 or newer. Clone the repository and create `.env` as in option A.
-3. Run the server and `npm run start` as services (systemd, or tmux for the event).
-4. Put a reverse proxy with HTTPS in front of port 4173 (Caddy is one line: `reverse_proxy 127.0.0.1:4173`) and set
-   `KAVACH_PUBLIC_HOSTS` to your domain.
+## Options that do not fit
+
+| Option | Why not |
+|---|---|
+| Cloudflare quick tunnel | Buffers the live stream; at most 200 requests at a time; a new random address every start; no uptime guarantee |
+| Cloudflare named tunnel | Works and is free, but needs a domain on Cloudflare. Fine if you already own one |
+| ngrok, free plan | Shows a warning page before a visitor's first view, and allows 1 GB of traffic a month, which an open console can use up |
+| Vercel | Functions run per request (at most 5 minutes on the free plan), with no always-on process for the live feed, the gate's state or Delta's WebSocket. A fixed IP for Delta's whitelist costs $100 a month on a paid plan |
+| Render, free plan | Sleeps after 15 minutes without visitors (about a minute to wake, with the state lost), and has no region in India, so Delta refuses the key |
 
 ## What a public link exposes
 

@@ -1,8 +1,8 @@
 // The dashboard talks to the KAVACH server through this server's proxy. The admin token is read here, on the server
 // side, from the repository's .env and added to every proxied request: the browser never sees it.
 // `npm run dev` serves the source; `npm run start` builds the app and serves the build the same way, for a hosted
-// link. A public link (a tunnel or a VM) must be named in KAVACH_PUBLIC_HOSTS, comma-separated (".trycloudflare.com"
-// allows every subdomain); without it only localhost is served, so a stray tunnel cannot reach the console.
+// link. A public link (a tunnel or a VM) must be named in KAVACH_PUBLIC_HOSTS, comma-separated (a leading dot, as in
+// ".example.org", allows every subdomain); without it only localhost is served, so a stray tunnel cannot reach it.
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
