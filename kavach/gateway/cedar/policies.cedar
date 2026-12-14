@@ -55,6 +55,15 @@ when { context.abs_net_delta_after_milli > principal.lane.max_net_delta_milli &&
 forbid (principal, action in [Kavach::Action::"PlaceOrder", Kavach::Action::"EditOrder"], resource)
 when { context.day_loss_inr >= principal.lane.day_loss_cap_inr && !context.risk_reducing };
 
+// ---- price collar, for keys and strategies alike ----
+// A limit price further through the mark than the collar (a fat-fingered price) is refused. Python computes how far
+// through, in basis points; it is 0 for a passive price, a market order or an unknown mark, and the collar is 0
+// (off) for options, whose prices legitimately sit far from their marks.
+
+@id("PRICE_OUTSIDE_COLLAR")
+forbid (principal, action in [Kavach::Action::"PlaceOrder", Kavach::Action::"EditOrder"], resource)
+when { context.collar_bps > 0 && context.price_dev_bps > context.collar_bps && !context.risk_reducing };
+
 // ---- ladder modes ----
 
 @id("THROTTLED")

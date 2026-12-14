@@ -46,7 +46,9 @@ namespace Kavach {
     throttle_exceeded: Bool,
     abs_net_delta_after_milli: Long,
     day_loss_inr: Long,
-    owner_2fa_ok: Bool
+    owner_2fa_ok: Bool,
+    price_dev_bps: Long,
+    collar_bps: Long
   };
 
   action "PlaceOrder", "EditOrder", "SetLeverage", "CloseAllPositions", "CancelOrder", "CancelAll"
