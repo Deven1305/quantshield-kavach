@@ -2,8 +2,10 @@
 // connection to the server (events and polls), so every page shows the same numbers.
 import { Activity } from "./console/Activity";
 import { Alerts } from "./console/Alerts";
+import { Check } from "./console/Check";
 import { Bots } from "./console/Bots";
 import { Guardrails } from "./console/Guardrails";
+import { Impact } from "./console/Impact";
 import { Markets } from "./console/Markets";
 import { OrderTicket } from "./console/OrderTicket";
 import { Overview } from "./console/Overview";
@@ -17,6 +19,8 @@ import { LiveProvider } from "./live";
 import { useRoute } from "./router";
 
 const PAGES: Record<string, () => React.ReactNode> = {
+  "/app/check": () => <Check />,
+  "/app/impact": () => <Impact />,
   "/app/overview": () => <Overview />,
   "/app/activity": () => <Activity />,
   "/app/portfolio": () => <Portfolio />,
