@@ -30,7 +30,8 @@ def _num(value: Any) -> float | None:
 
 
 class TestnetAccount:
-    """Delta testnet's view of the account, read at most every ``every`` seconds."""
+    """Delta's view of an account, read at most every ``every`` seconds: the testnet account KAVACH trades on, or (with
+    ``name="delta-india"`` and a read-only client) the trader's real Delta India account, which it only reads."""
 
     __test__ = False  # not a pytest class
 
@@ -41,7 +42,9 @@ class TestnetAccount:
         *,
         every: float = TESTNET_READ_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        name: str = "delta-testnet",
     ) -> None:
+        self.name = name
         self._rest = rest
         self._state = state
         self._every = every
@@ -49,6 +52,9 @@ class TestnetAccount:
         self._cached: dict[str, Any] | None = None
         self._read_at = float("-inf")
         self._lock = asyncio.Lock()
+
+    async def aclose(self) -> None:
+        await self._rest.aclose()
 
     async def read(self, inr_per_usd: float) -> dict[str, Any]:
         async with self._lock:
@@ -60,11 +66,11 @@ class TestnetAccount:
     async def _fetch(self, inr_per_usd: float) -> dict[str, Any]:
         rest = self._rest
         try:
-            balances, positions, orders = await asyncio.gather(
-                rest.get_wallet_balances(), rest.get_margined_positions(), rest.get_open_orders()
+            balances, positions, orders, fills = await asyncio.gather(
+                rest.get_wallet_balances(), rest.get_margined_positions(), rest.get_open_orders(), rest.get_fills()
             )
         except Exception as exc:  # shown on the console; the gate is not affected
-            return {"venue": "delta-testnet", "available": False, "error": type(exc).__name__}
+            return {"venue": self.name, "available": False, "error": type(exc).__name__}
         marks, owner = self._state.market_view(), self._state.owner_of
         rows = []
         for item in rest.result(positions) or []:
@@ -91,9 +97,22 @@ class TestnetAccount:
             if _num(b.get("balance"))
         ]
         usd = next((w for w in wallets if w["asset"] in ("USD", "USDT")), None)
+        recent = [
+            {
+                "ts": _num(f.get("created_at_ts")) or _num(f.get("created_at")),
+                "symbol": f.get("product_symbol") or (f.get("product") or {}).get("symbol"),
+                "side": f.get("side"),
+                "size": _num(f.get("size")),
+                "price": _num(f.get("price")),
+                "fee_usd": _num(f.get("commission")),
+                "order_id": f.get("order_id"),
+            }
+            for f in rest.result(fills) or []
+        ]
         return {
-            "venue": "delta-testnet",
+            "venue": self.name,
             "available": True,
+            "read_only": self.name == "delta-india",
             "currency": "USD",
             "inr_per_usd": inr_per_usd,
             "wallets": wallets,
@@ -102,7 +121,7 @@ class TestnetAccount:
             "unrealized_usd": sum(r["upl_usd"] or 0.0 for r in rows),
             "positions": rows,
             "open_orders": [{**o, "principal": owner(str(o.get("id")))} for o in rest.result(orders) or []],
-            "fills": [],
+            "fills": recent,
         }
 
 

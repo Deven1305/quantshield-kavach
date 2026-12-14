@@ -29,6 +29,9 @@ class FakeRest:
     async def get_open_orders(self):
         return {"result": [{"id": 7, "product_symbol": "BTCUSD", "size": 1, "side": "buy", "state": "open"}]}
 
+    async def get_fills(self):
+        return {"result": []}
+
 
 class Clock:
     now = 0.0
@@ -60,3 +63,17 @@ async def test_a_failed_read_is_shown_not_raised():
     rest.fail = True
     view = await TestnetAccount(rest, StateCache(), clock=Clock()).read(85.0)
     assert view == {"venue": "delta-testnet", "available": False, "error": "TimeoutError"}
+
+
+class FillsRest(FakeRest):
+    async def get_fills(self):
+        fill = {"product_symbol": "BTCUSD", "side": "buy", "size": 2, "price": "46900", "commission": "0.05",
+                "order_id": 9, "created_at": "1797250000"}  # fmt: skip
+        return {"result": [fill]}
+
+
+async def test_the_live_account_is_read_only_and_shows_fills():
+    view = await TestnetAccount(FillsRest(), StateCache(), clock=Clock(), name="delta-india").read(85.0)
+    assert view["venue"] == "delta-india" and view["read_only"] is True
+    assert view["fills"][0] == {"ts": 1797250000.0, "symbol": "BTCUSD", "side": "buy", "size": 2.0, "price": 46900.0,
+                                "fee_usd": 0.05, "order_id": 9}  # fmt: skip

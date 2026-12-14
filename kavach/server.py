@@ -208,6 +208,19 @@ def build_market(settings: Settings, service: GatewayService) -> LiveMarket | No
     return None
 
 
+def build_live_account(settings: Settings, service: GatewayService) -> TestnetAccount | None:
+    """The trader's real Delta India account, read (never traded) with a read-only key, when one is in .env."""
+    if settings.delta_read_api_key is None or settings.delta_read_api_secret is None:
+        return None
+    rest = DeltaRest(
+        settings.delta_read_base_url,
+        settings.delta_read_api_key.get_secret_value(),
+        settings.delta_read_api_secret.get_secret_value(),
+        read_only=True,
+    )
+    return TestnetAccount(rest, service.state, name="delta-india")
+
+
 async def prime_market(market: LiveMarket | None) -> None:
     """One poll before serving, so the first orders are not refused for want of a price."""
     if market is None:
@@ -400,6 +413,9 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             app.state.settings = resolved
             testnet = isinstance(service.venue, DeltaTestnetVenue)
             app.state.testnet_account = TestnetAccount(service.venue.rest, service.state) if testnet else None
+            app.state.live_account = build_live_account(resolved, service)
+            if app.state.live_account is not None:
+                stack.push_async_callback(app.state.live_account.aclose)
             app.state.alert_channel = "telegram" if isinstance(notifier, TelegramNotifier) else "console"
             app.state.desk = None
             stack.push_async_callback(_stop_desk, app)
