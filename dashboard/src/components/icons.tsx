@@ -2,6 +2,66 @@
 import type { ReactNode } from "react";
 
 const PATHS: Record<string, ReactNode> = {
+  home: (
+    <>
+      <path d="M3.5 11l8.5-7 8.5 7" />
+      <path d="M5.5 9.5V20h13V9.5" />
+    </>
+  ),
+  wallet: (
+    <>
+      <rect x="3" y="6" width="18" height="13" rx="2.5" />
+      <path d="M16 12.5h2.5M3 9.5h15.5a2.5 2.5 0 0 0 0-5H6" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  arrowRight: <path d="M5 12h13M13 6l6 6-6 6" />,
+  trendUp: (
+    <>
+      <path d="M3.5 17l6-6 4 4 7-7.5" />
+      <path d="M15 7.5h5.5V13" />
+    </>
+  ),
+  power: (
+    <>
+      <path d="M12 3v8.5" />
+      <path d="M6.6 6.8a7.5 7.5 0 1 0 10.8 0" />
+    </>
+  ),
+  book: (
+    <>
+      <path d="M4.5 5.5A2.5 2.5 0 0 1 7 3h12.5v15H7a2.5 2.5 0 0 0-2.5 2.5z" />
+      <path d="M4.5 20.5V5.5M19.5 18v3H7" />
+    </>
+  ),
+  terminal: (
+    <>
+      <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+      <path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5" />
+    </>
+  ),
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9S14.6 18.4 12 21c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z" />
+    </>
+  ),
+  sliders: (
+    <>
+      <path d="M5 6.5h8M17 6.5h2M5 12h2M11 12h8M5 17.5h10M19 17.5h0" />
+      <circle cx="15" cy="6.5" r="2" />
+      <circle cx="9" cy="12" r="2" />
+      <circle cx="17" cy="17.5" r="2" />
+    </>
+  ),
+  zap: <path d="M13 2.5L4.5 13.5H11l-1 8 8.5-11H12l1-8z" />,
+  candles: (
+    <>
+      <path d="M7 3.5v17M17 3.5v17" />
+      <rect x="4.5" y="7" width="5" height="8" rx="1" />
+      <rect x="14.5" y="9" width="5" height="6" rx="1" />
+    </>
+  ),
   shield: <path d="M12 2.5l7.5 3v5.8c0 4.7-3.2 8.9-7.5 10.4-4.3-1.5-7.5-5.7-7.5-10.4V5.5l7.5-3z" />,
   shieldCheck: (
     <>
