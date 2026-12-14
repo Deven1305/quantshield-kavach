@@ -5,6 +5,8 @@
 - ``GET /kavach/account``: the paper account, or the testnet account read from Delta.
 - ``POST /kavach/console/check``: the pre-trade check. The gate's decision for an order that is not sent, each control
   with its numbers, a safer order, a hedge, and the live market's warnings, with what-ifs on the key's state.
+- ``GET /kavach/console/impact``: the numbers behind "Impact for Delta" (live refusals, the last crash backtest).
+- ``GET /kavach/market/options``: the live option chain, for picking a contract to check.
 - ``POST /kavach/console/order`` and ``/cancel``: the order ticket. The order goes through the same gate as a bot's,
   as the key the owner picks; nothing here can skip a check.
 - ``GET /kavach/desk``, ``POST /kavach/desk/start``, ``/stop`` and ``/mistake``: the sample desk on live prices, and
@@ -21,6 +23,7 @@ from fastapi.responses import JSONResponse
 
 from kavach.console.account import account_view
 from kavach.console.check import fetch_book, report, what_if_state
+from kavach.console.impact import backtest_numbers, live_numbers, option_chain
 from kavach.gateway.app import KavachHTTPError, json_body, require_admin
 from kavach.gateway.service import GatewayService
 from kavach.sims.bots.live_desk import MISTAKES, LiveDesk
@@ -137,6 +140,21 @@ def create_console_router() -> APIRouter:
         if live is None:
             return {"source": None, "age_seconds": None, "quotes": []}
         return live.snapshot()
+
+    @router.get("/market/options")
+    async def options(request: Request, underlying: str = "BTC") -> dict[str, Any]:
+        return option_chain(getattr(request.app.state, "market", None), underlying.upper())
+
+    @router.get("/console/impact")
+    async def impact(request: Request) -> dict[str, Any]:
+        settings = getattr(request.app.state, "settings", None)
+        rate = float(getattr(settings, "inr_per_usd", 85.0))
+        scenarios = getattr(request.app.state, "scenarios", None)
+        return {
+            "live": live_numbers(_service(request), rate),
+            "backtest": backtest_numbers(scenarios.runs if scenarios is not None else {}),
+            "inr_per_usd": rate,
+        }
 
     @router.get("/account")
     async def account(request: Request) -> dict[str, Any]:
