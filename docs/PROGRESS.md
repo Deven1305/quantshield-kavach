@@ -17,7 +17,7 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 | 10 Herd radar | Akshat | done (tag `p10-herd`) |
 | 11 Alerts and 2FA | Dhruv | done (tag `p11-alerts`); Telegram needs a bot token in `.env` |
 | 12 Dashboard | Dhruv | done (tag `p12-dashboard`) |
-| 13 Hardening, metrics, rehearsal | everyone | not started |
+| 13 Hardening, metrics, rehearsal | everyone | code done (tag `p13-hardening`); rehearsals, testnet latency run and the venue checklist are for the team |
 
 ## Phase 0: bootstrap and research (done)
 
@@ -180,6 +180,35 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 - Known: scenario 1 runs in a thread of the server, so Cedar timings taken while it replays include waiting for it;
   on battery the unpaced part of the replay runs about three times slower (keep the laptop plugged in).
 
+## Phase 13: hardening, metrics and rehearsal
+
+- End to end: `tests/test_e2e.py` (`-m replay`) runs the full crash replay, the agent and the Marketplace scenario from
+  their routes on the composed server, one after the other, and checks the demo's numbers (passed; 3.5 min on battery).
+- Real-time hardening of the dashboard (PR #11 and after): resume from `Last-Event-ID`, a stall watchdog, a rebuild
+  from `/kavach/scenarios/last` on every connection, a reset when the server restarts, and an error boundary per panel.
+- Alerts read like a person wrote them: `P&L slope (Rs/min) -14.4 (forecast -3.4 to 4.9), p = 0.0002`.
+- Latency (`uv run python -m kavach.tools.latency`; the KPI row shows the same windows live):
+
+  | Measure | Conditions | p50 | p99 |
+  |---|---|---|---|
+  | Cedar check alone | laptop on mains, KPI row during scenario 2 | about 0.30 ms | 0.38 to 0.54 ms |
+  | KAVACH overhead per decision | laptop on mains, KPI row during scenario 2 | 0.41 to 0.48 ms | 0.54 to 0.79 ms |
+  | Cedar check alone, 5,000 evaluations | laptop on battery (CPU throttled) | 0.84 ms | 1.41 ms |
+  | KAVACH overhead per decision, 260 decisions | laptop on battery (CPU throttled) | 1.34 ms | 2.10 ms |
+
+  To do the night before, on mains power: `uv run python -m kavach.tools.latency` (100,000 Cedar evaluations, 3,000
+  orders through the gateway), then `uv run python -m kavach.tools.latency --testnet 1000` from the whitelisted IP
+  (1,000 post-only 1-contract BTCUSD buys 30% below the mark, each cancelled) for the upstream line; paste the table
+  here and on slide 6.
+- Security pass: no `.env` and no secret in any commit of the history (scanned for bot tokens, private keys, cloud keys
+  and assigned secrets); `.env` is ignored; signing refuses production hosts (unit test); every dashboard route but
+  `/kavach/health` needs the admin token (tests); the dev server keeps the admin token on the server side.
+- Attribution check: every commit is authored and committed by Deven1305; no assistant name, co-author line or
+  "generated with" line in any commit, tag, PR title or body, or tracked file; GitHub lists one contributor.
+- Demo pack (outside the repository): the demo guide PDF with screenshots, the voice-over script, the screenshots, and
+  the narrated recording (Plan B).
+- Known: the laptop must be on mains power for the demo; after pulling new dashboard code, restart `npm run dev`.
+
 ## How to run
 
 - Install: `uv sync`
@@ -194,6 +223,8 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
   `uv run pytest -m replay`
 - Replay server: `KAVACH_VENUE=replay uv run uvicorn kavach.server:app --port 8080` (REPLAY_SPEED sets the pace)
 - Dashboard: `cd dashboard`, `npm install`, `npm run dev`, open http://localhost:5173
+- Latency table: `uv run python -m kavach.tools.latency` (add `--testnet 1000` for the upstream line)
+- End to end: `uv run pytest -m replay tests/test_e2e.py`
 - Lane card without a server: `uv run python -m kavach.lanes.cli learn --key riya-7f2a`
 - Drift watch: `GET /kavach/watch` (status and latest readings), `GET /kavach/watch/{key}/history`; offline stress
   report: `uv run python -m kavach.watch.run`; calibration: `uv run python -m kavach.tools.calibration --replot`
