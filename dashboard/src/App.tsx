@@ -118,6 +118,7 @@ export default function App() {
   const onStart = useCallback((which: Which) => void start(which), [start]);
 
   const modes = useMemo(() => ({ ...(ladder.modes ?? {}), ...state.modes }), [ladder.modes, state.modes]);
+  const ladderApprovals = useMemo(() => approvals.filter((a) => a.principal !== "agent-01"), [approvals]);
   const running = useMemo(
     () => ({ s1: state.s1.running, s2: Boolean(state.s2.run && !state.s2.done), s3: state.s3.running }),
     [state.s1.running, state.s2.run, state.s2.done, state.s3.running],
@@ -147,7 +148,7 @@ export default function App() {
           </div>
           <div className="col-span-12 flex min-w-0 flex-col gap-4 xl:col-span-4">
             <AlertsPanel alerts={state.alerts} />
-            <LadderPanel modes={modes} />
+            <LadderPanel modes={modes} approvals={ladderApprovals} />
             <div ref={refs.s2} className="scroll-mt-24"><AgentPanel s2={state.s2} approvals={approvals} decisions={state.decisions} focus={focus === "s2"} onStart={startS2} /></div>
             <div ref={refs.s3} className="scroll-mt-24"><MarketplacePanel s3={state.s3} focus={focus === "s3"} onStart={startS3} /></div>
           </div>
