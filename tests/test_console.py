@@ -143,6 +143,17 @@ async def test_the_sample_desk_trades_through_the_gate_and_stops_clean(tmp_path)
                 outcome = await desk.mistake_once(kind)
                 assert outcome["status"] == 403 and reason in outcome["reasons"], outcome
             assert desk.status()["refused"] >= 3
+            # the hard-limit refusals put the key on L3 (the ladder follows the event stream in its own task): the desk
+            # now waits instead of sending orders the gate would refuse
+            for _ in range(40):
+                if desk.restricted():
+                    break
+                await asyncio.sleep(0.05)
+            assert desk.restricted() and desk.status()["paused"]
+            sent = desk.stats.sent
+            await desk.step(0)
+            await desk.step(1)
+            assert desk.stats.sent == sent and desk.stats.paused_steps >= 2
             await asyncio.sleep(0.1)
             stopped = await client.post("/kavach/desk/stop", headers=ADMIN)
             assert stopped.status_code == 202 and stopped.json()["running"] is False
