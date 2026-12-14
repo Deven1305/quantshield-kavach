@@ -34,6 +34,8 @@ from kavach.alerts.api import create_alerts_router
 from kavach.alerts.dispatcher import AlertDispatcher
 from kavach.alerts.telegram import ConsoleNotifier, TelegramNotifier
 from kavach.config import REPO_ROOT, Settings, get_settings
+from kavach.console.account import TestnetAccount
+from kavach.console.api import create_console_router
 from kavach.delta.rest import DeltaRest
 from kavach.delta.ws import DeltaWS
 from kavach.gateway.app import create_app
@@ -389,6 +391,9 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             await prime_market(market)
             app.state.market = market
             app.state.settings = resolved
+            testnet = isinstance(service.venue, DeltaTestnetVenue)
+            app.state.testnet_account = TestnetAccount(service.venue.rest, service.state) if testnet else None
+            app.state.alert_channel = "telegram" if isinstance(notifier, TelegramNotifier) else "console"
             live_tasks: list[asyncio.Task[None]] = []
             if market is not None:
                 live_tasks += [asyncio.create_task(market.run()), asyncio.create_task(publish_market(market, service))]
@@ -446,6 +451,7 @@ def create_server_app(settings: Settings | None = None, *, db: str | Path | None
             create_actions_router(),
             create_scenario_router(),
             create_alerts_router(),
+            create_console_router(),
         ],
     )
 
