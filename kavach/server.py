@@ -320,6 +320,12 @@ def seed_live_stress(service: GatewayService, watcher: Watcher, *, hours: int = 
     return [asyncio.create_task(run())]
 
 
+async def _stop_desk(app: FastAPI) -> None:
+    desk = getattr(app.state, "desk", None)
+    if desk is not None and desk.running:
+        await desk.stop()
+
+
 async def _stop_tasks(tasks: list[asyncio.Task[Any]]) -> None:
     for task in tasks:
         task.cancel()
@@ -394,6 +400,8 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             testnet = isinstance(service.venue, DeltaTestnetVenue)
             app.state.testnet_account = TestnetAccount(service.venue.rest, service.state) if testnet else None
             app.state.alert_channel = "telegram" if isinstance(notifier, TelegramNotifier) else "console"
+            app.state.desk = None
+            stack.push_async_callback(_stop_desk, app)
             live_tasks: list[asyncio.Task[None]] = []
             if market is not None:
                 live_tasks += [asyncio.create_task(market.run()), asyncio.create_task(publish_market(market, service))]

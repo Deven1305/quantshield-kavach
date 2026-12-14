@@ -1,0 +1,267 @@
+"""A small trading desk on live prices that goes through KAVACH's gate like any bot, for the console.
+
+It quotes BTCUSD and ETHUSD near the live mark with 1 to 3 contract post-only orders, takes a contract now and then,
+keeps its position small, and stays well under its lane's pace. ``mistake_once`` makes one of the mistakes real bots
+make, so the console shows KAVACH refusing it with its reason and the ladder reacting: a fat-finger size or a leverage
+jump (L3, risk-reducing only), a market outside the lane (frozen as a leaked key), a limit price several percent
+through the market, and a retry loop (throttled). The console sends them when the owner clicks; with ``mistakes`` on the
+desk also makes one every ``mistake_every`` seconds by itself.
+
+The prices come from the gate's own state (the live feed), so the desk runs on paper and on testnet alike; on testnet
+its orders are real testnet orders, kept tiny (rule 8).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import itertools
+import logging
+import random
+import time
+from collections import deque
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
+
+from kavach.delta.models import Product, round_to_tick
+from kavach.gateway.service import GatewayResult, GatewayService
+from kavach.sims.principals import FLEET_ID
+
+log = logging.getLogger("kavach.desk")
+
+QUOTE_EVERY_SECONDS = 4.0
+MISTAKE_EVERY_SECONDS = 30.0
+MAX_POSITION = 12
+MAX_OPEN_PER_SYMBOL = 3
+LOOP_BURST = 45  # with the desk's own flow this crosses a 60-a-minute pace limit, so the tail of the loop is refused
+MISTAKES = ("fat_finger", "wrong_market", "price_typo", "leverage_jump", "retry_loop")
+MISTAKE_LABELS = {
+    "fat_finger": "Fat-finger size",
+    "wrong_market": "Order on a market outside the lane",
+    "price_typo": "Limit price 3% through the market",
+    "leverage_jump": "Leverage raised to 50x",
+    "retry_loop": "Retry loop firing dozens of orders",
+}
+
+
+@dataclass
+class DeskStats:
+    sent: int = 0
+    allowed: int = 0
+    refused: int = 0
+    held: int = 0
+    venue_errors: int = 0
+    mistakes: list[dict[str, Any]] = field(default_factory=list)
+
+
+class LiveDesk:
+    def __init__(
+        self,
+        service: GatewayService,
+        *,
+        principal: str = FLEET_ID,
+        symbols: tuple[str, ...] = ("BTCUSD", "ETHUSD"),
+        mistakes: bool = False,
+        every: float = QUOTE_EVERY_SECONDS,
+        mistake_every: float = MISTAKE_EVERY_SECONDS,
+        rng: random.Random | None = None,
+        clock: Callable[[], float] = time.time,
+        sleep: Callable[[float], Any] = asyncio.sleep,
+    ) -> None:
+        self._service = service
+        self.principal = principal
+        self.symbols = symbols
+        self.mistakes = mistakes
+        self._every = every
+        self._mistake_every = mistake_every
+        self._rng = rng or random.Random()  # noqa: S311 - a simulated desk, not security
+        self._clock = clock
+        self._sleep = sleep
+        self._ids = itertools.count(1)
+        self._run_id = format(int(clock()) % 100_000, "05d")
+        self._open: dict[str, deque[int]] = {s: deque() for s in symbols}
+        self._next_mistake = itertools.cycle(MISTAKES)
+        self.stats = DeskStats()
+        self.started_at: float | None = None
+        self.task: asyncio.Task[None] | None = None
+
+    # ------------------------------------------------------------------ helpers
+
+    def _product(self, symbol: str) -> Product | None:
+        return self._service.store.product(symbol)
+
+    def _mark(self, symbol: str) -> Decimal | None:
+        return self._service.state.market_view().mark(symbol)
+
+    def _position(self, symbol: str) -> int:
+        snap = self._service.state.snapshot(self.principal)
+        pos = snap.positions.get(symbol)
+        return pos.size if pos is not None else 0
+
+    def _coid(self) -> str:
+        return f"desk-{self._run_id}-{next(self._ids)}"  # at most 32 characters, unique per run
+
+    def _count(self, result: GatewayResult) -> None:
+        self.stats.sent += 1
+        if result.status_code == 403 and result.decision is not None and not result.decision.allow:
+            self.stats.refused += 1
+        elif result.status_code == 202:
+            self.stats.held += 1
+        elif 200 <= result.status_code < 300:
+            self.stats.allowed += 1
+        else:
+            self.stats.venue_errors += 1
+
+    async def _send(self, body: Mapping[str, Any]) -> GatewayResult:
+        result = await self._service.place_order(self.principal, {**body, "client_order_id": self._coid()})
+        self._count(result)
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        order = payload.get("result") if isinstance(payload.get("result"), dict) else None
+        symbol = str(body.get("product_symbol"))
+        if order and order.get("state") == "open" and symbol in self._open:
+            self._open[symbol].append(int(order["id"]))
+        return result
+
+    async def _cancel(self, symbol: str, order_id: int) -> None:
+        product = self._product(symbol)
+        body = {"id": order_id, "product_id": product.id if product else None}
+        await self._service.cancel_order(self.principal, body)
+
+    # ------------------------------------------------------------------ normal flow
+
+    async def quote_once(self, symbol: str) -> None:
+        product, mark = self._product(symbol), self._mark(symbol)
+        if product is None or mark is None:
+            return
+        while len(self._open[symbol]) >= MAX_OPEN_PER_SYMBOL:
+            await self._cancel(symbol, self._open[symbol].popleft())
+        position = self._position(symbol)
+        side = "sell" if position > MAX_POSITION // 2 else "buy" if position < -MAX_POSITION // 2 else None
+        side = side or self._rng.choice(("buy", "sell"))
+        offset = Decimal(str(self._rng.uniform(0.0004, 0.002)))
+        price = mark * (1 - offset) if side == "buy" else mark * (1 + offset)
+        body = {
+            "product_symbol": symbol,
+            "side": side,
+            "size": self._rng.choice((1, 1, 2, 3)),
+            "order_type": "limit_order",
+            "limit_price": round_to_tick(product, price, side=side),
+            "post_only": True,
+            "time_in_force": "gtc",
+        }
+        await self._send(body)
+
+    async def take_once(self, symbol: str) -> None:
+        """A one-contract market order, or a reduce-only one when the position is at its limit."""
+        position = self._position(symbol)
+        if abs(position) >= MAX_POSITION:
+            side = "sell" if position > 0 else "buy"
+            await self._send(
+                {"product_symbol": symbol, "side": side, "size": 2, "order_type": "market_order", "reduce_only": True}
+            )
+            return
+        side = self._rng.choice(("buy", "sell"))
+        await self._send({"product_symbol": symbol, "side": side, "size": 1, "order_type": "market_order"})
+
+    # ------------------------------------------------------------------ mistakes
+
+    async def mistake_once(self, kind: str | None = None) -> dict[str, Any]:
+        kind = kind or next(self._next_mistake)
+        symbol = self.symbols[0]
+        product, mark = self._product(symbol), self._mark(symbol)
+        outcome: dict[str, Any] = {"kind": kind, "label": MISTAKE_LABELS[kind], "ts": self._clock()}
+        if product is None or mark is None:
+            return outcome | {"skipped": "no live price yet"}
+        far_buy = round_to_tick(product, mark * Decimal("0.7"), side="buy")
+        if kind == "fat_finger":
+            lane = self._service.store.principal(self.principal)
+            size = (lane.lane.max_size if lane else 500) * 10
+            body = {"product_symbol": symbol, "side": "buy", "size": size, "order_type": "limit_order",
+                    "limit_price": far_buy, "post_only": True}  # fmt: skip
+            result = await self._send(body)
+        elif kind == "wrong_market":
+            other = next((p.symbol for p in self._service.store.snapshot().products.values()
+                          if p.is_perpetual and p.underlying not in ("BTC", "ETH")), "SOLUSD")  # fmt: skip
+            result = await self._send({"product_symbol": other, "side": "buy", "size": 1, "order_type": "market_order"})
+        elif kind == "price_typo":
+            typo = round_to_tick(product, mark * Decimal("1.03"), side="buy")
+            body = {"product_symbol": symbol, "side": "buy", "size": 1, "order_type": "limit_order",
+                    "limit_price": typo}  # fmt: skip
+            result = await self._send(body)
+        elif kind == "leverage_jump":
+            result = await self._service.set_leverage(self.principal, product.id, {"leverage": "50"})
+            self._count(result)
+        else:  # retry_loop: the same passive order again and again, as a bot stuck in a retry loop sends it
+            again = {"product_symbol": symbol, "side": "buy", "size": 1, "order_type": "limit_order",
+                     "limit_price": far_buy, "post_only": True}  # fmt: skip
+            results = [await self._send(again) for _ in range(LOOP_BURST)]
+            refused = [r for r in results if r.status_code == 403]
+            result = refused[0] if refused else results[-1]
+            outcome["refused_of_burst"] = f"{len(refused)} of {LOOP_BURST}"
+            await self._service.cancel_all(self.principal, {"product_id": product.id})
+            self._open[symbol].clear()
+        error = result.payload.get("error") if isinstance(result.payload, dict) else None
+        outcome |= {
+            "status": result.status_code,
+            "reasons": list(error.get("reasons", [])) if isinstance(error, dict) else [],
+        }
+        self.stats.mistakes = [outcome, *self.stats.mistakes][:20]
+        return outcome
+
+    # ------------------------------------------------------------------ the loop
+
+    async def run(self) -> None:
+        self.started_at = self._clock()
+        last_mistake = self._clock()
+        for step in itertools.count():
+            symbol = self.symbols[step % len(self.symbols)]
+            try:
+                await self.quote_once(symbol)
+                if step % 3 == 2:
+                    await self.take_once(symbol)
+                if self.mistakes and self._clock() - last_mistake >= self._mistake_every:
+                    last_mistake = self._clock()
+                    await self.mistake_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # a desk that crashed would only go quiet; log it and keep quoting
+                log.exception("desk step failed")
+            await self._sleep(self._every)
+
+    def start(self) -> None:
+        if self.task is None or self.task.done():
+            self.task = asyncio.create_task(self.run())
+
+    async def stop(self) -> None:
+        task, self.task = self.task, None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            for symbol in self.symbols:  # leave nothing resting
+                product = self._product(symbol)
+                if product is not None:
+                    await self._service.cancel_all(self.principal, {"product_id": product.id})
+                self._open[symbol].clear()
+
+    @property
+    def running(self) -> bool:
+        return self.task is not None and not self.task.done()
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "running": self.running,
+            "principal": self.principal,
+            "symbols": list(self.symbols),
+            "mistakes": self.mistakes,
+            "started_at": self.started_at,
+            "sent": self.stats.sent,
+            "allowed": self.stats.allowed,
+            "refused": self.stats.refused,
+            "held": self.stats.held,
+            "venue_errors": self.stats.venue_errors,
+            "recent_mistakes": self.stats.mistakes[:8],
+            "positions": {s: self._position(s) for s in self.symbols},
+        }
