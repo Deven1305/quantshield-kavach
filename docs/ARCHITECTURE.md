@@ -90,7 +90,8 @@ overshoots and grows the delta the other way does not; a new short put does not.
   `POST /v2/products/{id}/orders/leverage`, `POST /v2/positions/close_all`.
 - KAVACH (all but `/kavach/health` need the admin token):
   - gateway: `GET /kavach/health` (venue, `started_at`), `GET /kavach/events` (SSE; ids are `epoch:seq` and a dashboard
-    resumes with `Last-Event-ID` or `?last_event_id=`), `GET /kavach/metrics`, `GET /kavach/keys`,
+    resumes with `Last-Event-ID` or `?last_event_id=`), `GET /kavach/events/poll?after=&wait=` (the same feed as a
+    poll, for a dashboard behind a tunnel that buffers streams), `GET /kavach/metrics`, `GET /kavach/keys`,
     `GET /kavach/decisions`, `GET /kavach/approvals`, `POST /kavach/approvals/{id}` (TOTP);
   - lanes: `GET /kavach/lanes`, `GET /kavach/lanes/{key}/card`, `GET /kavach/lanes/{key}/history`,
     `POST /kavach/lanes/{key}/learn`, `POST /kavach/lanes/{key}/edit`, `POST /kavach/lanes/{key}/approve` (TOTP);
