@@ -252,7 +252,14 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
 - A two-page README for the submission; the long one is docs/OVERVIEW.md.
 - 560 tests. Checked in the browser on live prices: a green light, a typo blocked with a safer order, near the cap
   (resize 200 → 100 and a hedge of 500), the Impact page, and the real-account panel's "not connected" state.
-- Not checked here (needs your keys): real testnet orders, and reading a real account.
+- Hosting from the laptop (PR #18, #19):
+  - `uv run python -m kavach.tools.serve` starts the server and the web app, opens Tailscale Funnel or a Cloudflare
+    quick tunnel, prints the link and the IP to whitelist, keeps Windows awake and restarts a part that stops;
+  - the console falls back to polling `/kavach/events/poll` when a tunnel buffers the event stream;
+  - checked locally behind a proxy that never passes the stream, and with a killed web app (restarted);
+  - docs/USER_GUIDE.md explains every page and six journeys.
+- Not checked here (needs your keys or a tunnel tool installed): real testnet orders, reading a real account, and the
+  public link through a real tunnel.
 
 ## How to run
 
