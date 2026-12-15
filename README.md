@@ -53,8 +53,9 @@ Paste your Delta keys into `.env`, then check (it prints present or missing, nev
 uv run python -m kavach.tools.check_env
 uv run uvicorn kavach.server:app --port 8080
 ```
-In a second terminal, `cd dashboard; npm install; npm run dev` and open http://localhost:5173. For a public link
-(`npm run start` plus a tunnel or an Indian VM), see [docs/HOSTING.md](docs/HOSTING.md).
+In a second terminal, `cd dashboard; npm install; npm run dev` and open http://localhost:5173. For the public link,
+one command serves everything from this laptop and opens a tunnel: `uv run python -m kavach.tools.serve`
+(see [docs/HOSTING.md](docs/HOSTING.md)).
 
 | Key in `.env` | Where it comes from | Needed for |
 |---|---|---|
@@ -92,7 +93,7 @@ bot. The **Impact for Delta** page works this through with your own assumptions.
 
 ## More
 
-[Full overview](docs/OVERVIEW.md) · [Architecture](docs/ARCHITECTURE.md) · [Hosting](docs/HOSTING.md) ·
+[User guide](docs/USER_GUIDE.md) · [Full overview](docs/OVERVIEW.md) · [Architecture](docs/ARCHITECTURE.md) · [Hosting](docs/HOSTING.md) ·
 [Going live](docs/GOING_LIVE.md) · [Demo script](docs/DEMO_SCRIPT.md) · [Delta API notes](docs/DELTA_API_NOTES.md) ·
 [Decisions](docs/DECISIONS.md) · [Progress](docs/PROGRESS.md).
 
