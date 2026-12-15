@@ -62,6 +62,7 @@ Leave the window open; Ctrl+C stops everything. To choose the tunnel yourself, u
 | Power cut | The laptop runs on battery, but the router goes down and the link with it | Nothing to fix: start the launcher again once the internet is back |
 | Windows restarts for an update | Everything stops | Pause updates for the event, and start the launcher again after any restart |
 | The laptop sleeps or the lid closes | The link stops answering | Use the power settings above |
+| Cloudflare hands out an address that does not work | The quick tunnel registers, but its name never appears and Cloudflare answers HTTP 530. On 16 Dec 2026 three tunnels in a row failed like this while Cloudflare's Mumbai data centre was under maintenance | The launcher tries the link from the internet and says so. Use Tailscale Funnel for the submitted link |
 
 ## If the laptop cannot stay on: a small VM in India
 
