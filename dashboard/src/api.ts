@@ -29,11 +29,27 @@ export async function postJSON(path: string, body: unknown): Promise<{ status: n
 
 const STALL_MS = 6000; // the server publishes state and metrics every second: six silent seconds is a dead stream
 const RETRY_MS = 2000;
+const SILENT_OPENS_BEFORE_POLLING = 2; // a stream that opened twice without a word while the server answers is held back
+const POLL_WAIT_S = 20; // the server holds a poll open this long at most when there is nothing new
+const POLL_GAP_MS = 500; // events come every second: fetch them in small batches rather than one request each
+
+const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+async function serverAnswers(): Promise<boolean> {
+  try {
+    const response = await fetch("/kavach/health", { cache: "no-store", signal: AbortSignal.timeout(4000) });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
 
 /** Follow the server's event stream. The browser reconnects by itself after a dropped connection and sends
- * Last-Event-ID (``epoch:seq``), so the server resumes where it stopped. Two cases it does not cover are handled here:
+ * Last-Event-ID (``epoch:seq``), so the server resumes where it stopped. Three cases it does not cover are handled here:
  * a stream that stalls without an error (a proxy keeps the page's connection open after the server behind it died),
- * and a reconnect the server refused (the browser then gives up). Both reopen the stream from the last id seen.
+ * a reconnect the server refused (the browser then gives up), both reopened from the last id seen, and a stream that
+ * never arrives although the server answers (a tunnel that buffers Server-Sent Events, such as Cloudflare's quick
+ * tunnels). In that last case the page polls /kavach/events/poll for the same events instead.
  * ``onOpen`` runs on every (re)connection. Returns a function that closes the stream. */
 export function subscribe(onEvent: (event: BusEvent) => void, onOpen: (open: boolean) => void): () => void {
   let source: EventSource | null = null;
@@ -41,9 +57,12 @@ export function subscribe(onEvent: (event: BusEvent) => void, onOpen: (open: boo
   let lastMessage = Date.now();
   let retry: number | undefined;
   let closed = false;
+  let heard = false; // has the current stream delivered anything?
+  let silentOpens = 0;
   const open = () => {
     window.clearTimeout(retry);
     if (closed) return;
+    heard = false;
     const stream = new EventSource(lastId ? `/kavach/events?last_event_id=${encodeURIComponent(lastId)}` : "/kavach/events");
     stream.onopen = () => {
       lastMessage = Date.now();
@@ -56,6 +75,8 @@ export function subscribe(onEvent: (event: BusEvent) => void, onOpen: (open: boo
     for (const topic of TOPICS) {
       stream.addEventListener(topic, (message) => {
         lastMessage = Date.now();
+        heard = true;
+        silentOpens = 0;
         const frame = message as MessageEvent;
         try {
           lastId = frame.lastEventId || lastId;
@@ -67,13 +88,53 @@ export function subscribe(onEvent: (event: BusEvent) => void, onOpen: (open: boo
     }
     source = stream;
   };
+  const poll = async () => {
+    let up = false;
+    while (!closed) {
+      try {
+        const query = new URLSearchParams({ wait: String(POLL_WAIT_S) });
+        if (lastId) query.set("after", lastId);
+        const response = await fetch(`/kavach/events/poll?${query}`, { cache: "no-store" });
+        if (!response.ok) throw new Error(String(response.status));
+        const body = (await response.json()) as { events: (BusEvent & { id?: string })[] };
+        if (closed) return;
+        if (!up) {
+          up = true;
+          onOpen(true);
+        }
+        for (const event of body.events) {
+          lastId = event.id || lastId;
+          onEvent(event);
+        }
+        if (body.events.length) await sleep(POLL_GAP_MS);
+      } catch {
+        if (up) {
+          up = false;
+          onOpen(false);
+        }
+        await sleep(RETRY_MS);
+      }
+    }
+  };
+  const startPolling = () => {
+    window.clearInterval(watchdog);
+    window.clearTimeout(retry);
+    source?.close();
+    source = null;
+    if (!closed) void poll();
+  };
   open();
   const watchdog = window.setInterval(() => {
     if (Date.now() - lastMessage < STALL_MS) return;
+    if (!heard) silentOpens += 1;
     source?.close();
     onOpen(false);
     lastMessage = Date.now();
-    open();
+    if (silentOpens < SILENT_OPENS_BEFORE_POLLING) {
+      open();
+      return;
+    }
+    void serverAnswers().then((answers) => (answers ? startPolling() : open())); // down, not held back: keep trying
   }, 1000);
   return () => {
     closed = true;
