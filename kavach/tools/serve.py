@@ -177,11 +177,11 @@ def keep_awake() -> None:
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
 
 
-def wait_until_up(url: str, seconds: float) -> bool:
+def wait_until_up(url: str, seconds: float, *, timeout: float = 2) -> bool:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
-            if httpx.get(url, timeout=2).status_code < 500:
+            if httpx.get(url, timeout=timeout).status_code < 500:
                 return True
         except httpx.HTTPError:
             pass
@@ -233,7 +233,29 @@ def open_funnel(tailscale: str, port: int) -> bool:
     return done.returncode == 0
 
 
-def print_ready(link: str | None, web_port: int) -> None:
+def link_answers(link: str, seconds: float = 60) -> bool:
+    """Whether the public link reaches this server from the internet. A tunnel can hand out an address that does not
+    work (Cloudflare answers 530 when no live tunnel is behind a name), so the launcher checks before saying it is
+    live."""
+    return wait_until_up(f"{link}/kavach/health", seconds, timeout=5)
+
+
+def link_note(link: str | None, tunnel: str, answers: Callable[[str], bool] = link_answers) -> str:
+    """What to say next to the public link, after trying it from the internet."""
+    if tunnel == "none":
+        return ""
+    if link is None:
+        return "not open yet: the tunnel is retrying. Watch for 'NEW public link' below."
+    if answers(link):
+        return "checked: it answers from the internet."
+    return (
+        "it did not answer from here within a minute. New names can take a minute to appear, so try it on a phone on "
+        "mobile data. Cloudflare's quick tunnels have no uptime guarantee: if it stays down, restart this, or use "
+        "Tailscale Funnel (--tunnel tailscale)."
+    )
+
+
+def print_ready(link: str | None, web_port: int, note: str = "") -> None:
     try:
         status = httpx.get(f"http://127.0.0.1:{web_port}/kavach/console/status", timeout=5).json()
     except (httpx.HTTPError, ValueError):
@@ -241,7 +263,10 @@ def print_ready(link: str | None, web_port: int) -> None:
     ip = public_ip()
     print("\n" + "=" * 72)
     print("KAVACH is running.")
-    print(f"  Public link     {link or '(none: local only)'}")
+    shown = link or ("(waiting for the tunnel)" if note else "(none: local only)")
+    print(f"  Public link     {shown}")
+    if note:
+        print(f"                  {note}")
     print(f"  This machine    http://127.0.0.1:{web_port}")
     print(f"  Venue           {status.get('venue', '?')}  ({(status.get('prices') or {}).get('source', 'prices ?')})")
     print(f"  Your Delta account (read-only)  {'connected' if status.get('live_account') else 'not connected'}")
@@ -330,7 +355,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             if link is None:
                 print(f"The tunnel gave no address yet: see {LOG_DIR / 'tunnel.log'}")
         keep_awake()
-        print_ready(link, WEB_PORT)
+        if link:
+            print("Checking the public link from the internet ...", flush=True)
+        print_ready(link, WEB_PORT, link_note(link, tunnel))
         while True:
             time.sleep(2)
             for part in parts:
@@ -343,7 +370,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 offset = part.start(time.monotonic())
                 if part.name == "tunnel":
                     link = wait_for_cloudflare_url(part.log, offset)
-                    print(f"NEW public link (the old one no longer works): {link}", flush=True)
+                    if link:
+                        print(f"NEW public link (the old one no longer works): {link}", flush=True)
+                        print(f"  {link_note(link, tunnel)}", flush=True)
+                    else:
+                        print(f"The tunnel gave no address: see {part.log}", flush=True)
     except KeyboardInterrupt:
         print("\nStopping KAVACH ...")
     finally:

@@ -8,6 +8,7 @@ from kavach.tools.serve import (
     RESTART_WINDOW,
     Part,
     cloudflare_url,
+    link_note,
     pick_tunnel,
     port_in_use,
     tailscale_host,
@@ -63,3 +64,11 @@ def test_a_busy_port_is_noticed():
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         assert port_in_use(listener.getsockname()[1])
+
+
+def test_the_public_link_is_only_called_live_once_it_answers():
+    link = "https://brave-new-link.trycloudflare.com"
+    assert link_note(link, "cloudflare", answers=lambda url: True).startswith("checked")
+    assert "did not answer" in link_note(link, "cloudflare", answers=lambda url: False)
+    assert "retrying" in link_note(None, "cloudflare", answers=lambda url: True)
+    assert link_note(None, "none", answers=lambda url: True) == ""
