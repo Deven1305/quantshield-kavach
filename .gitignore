@@ -14,3 +14,4 @@ recordings/
 node_modules/
 dashboard/dist/
 .DS_Store
+data/logs/
