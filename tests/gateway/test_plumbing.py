@@ -43,6 +43,22 @@ def test_a_reconnecting_dashboard_gets_only_what_it_missed():
     assert [e.seq for e in bus.backlog(replay=2, after=900)] == [6, 7]  # the server restarted: start again
 
 
+async def test_a_polling_dashboard_gets_the_same_feed():
+    bus = EventBus(history=5)
+    for n in range(1, 4):
+        bus.publish("decision", {"n": n})
+    assert [e.seq for e in await bus.next_batch(replay=2)] == [2, 3]  # a new dashboard: the latest events
+    assert [e.seq for e in await bus.next_batch(after=1, limit=1)] == [2]  # oldest first, at most the limit
+    assert await bus.next_batch(after=3) == []  # up to date, and not asked to wait
+    waiting = asyncio.create_task(bus.next_batch(after=3, wait=2))
+    await asyncio.sleep(0)
+    bus.publish("state", {"n": 4})
+    bus.publish("metrics", {"n": 5})
+    assert [e.seq for e in await asyncio.wait_for(waiting, 1)] == [4, 5]  # answered as soon as something happens
+    assert await bus.next_batch(after=5, wait=0.01) == []  # nothing new before the wait runs out
+    assert bus.subscriber_count == 0
+
+
 async def test_slow_subscriber_drops_oldest_instead_of_blocking():
     bus = EventBus(queue_size=2)
     stream = bus.subscribe()

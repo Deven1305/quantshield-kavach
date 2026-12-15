@@ -8,7 +8,7 @@ import httpx
 import pyotp
 import pytest
 
-from kavach.gateway.app import create_app, resume_after, sse_lines
+from kavach.gateway.app import POLL_WAIT_SECONDS, create_app, poll_wait, resume_after, sse_lines
 from kavach.gateway.approvals import ApprovalBook
 from kavach.gateway.bus import EventBus
 from kavach.gateway.decision import DecisionEngine
@@ -118,7 +118,15 @@ async def test_metrics_keys_and_decisions(client):
 
 
 @pytest.mark.parametrize(
-    "path", ["/kavach/metrics", "/kavach/keys", "/kavach/decisions", "/kavach/approvals", "/kavach/events"]
+    "path",
+    [
+        "/kavach/metrics",
+        "/kavach/keys",
+        "/kavach/decisions",
+        "/kavach/approvals",
+        "/kavach/events",
+        "/kavach/events/poll",
+    ],
 )
 async def test_dashboard_reads_need_the_admin_token(client, path):
     assert (await client.get(path)).status_code == 401
@@ -196,6 +204,34 @@ async def test_the_events_route_reads_last_event_id(monkeypatch):
         assert seen["last"] == 12
         await client.get("/kavach/events", headers={"Last-Event-ID": "1700000000.000000:12", **ADMIN})
         assert seen["last"] is None  # an id from a server process that has gone: start again
+
+
+async def test_the_feed_can_be_polled_where_streams_are_held_back(app, client):
+    bus = app.state.gateway.bus
+    bus.publish("decision", {"n": 1})
+    bus.publish("alert", {"n": 2})
+    first = (await client.get("/kavach/events/poll", headers=ADMIN)).json()
+    epoch = first["epoch"]
+    assert [(e["id"], e["topic"]) for e in first["events"]] == [(f"{epoch}:1", "decision"), (f"{epoch}:2", "alert")]
+    caught_up = await client.get("/kavach/events/poll", params={"after": f"{epoch}:2"}, headers=ADMIN)
+    assert caught_up.json()["events"] == [] and caught_up.headers["cache-control"] == "no-cache"
+    waiting = asyncio.create_task(
+        client.get("/kavach/events/poll", params={"after": f"{epoch}:2", "wait": "5"}, headers=ADMIN)
+    )
+    for _ in range(200):  # until the poll is waiting for news
+        if bus.subscriber_count:
+            break
+        await asyncio.sleep(0.01)
+    bus.publish("ladder", {"n": 3})
+    answered = (await asyncio.wait_for(waiting, 2)).json()["events"]
+    assert [e["id"] for e in answered] == [f"{epoch}:3"]
+    gone = await client.get("/kavach/events/poll", params={"after": "1700000000.000000:2"}, headers=ADMIN)
+    assert [e["seq"] for e in gone.json()["events"]] == [1, 2, 3]  # an id from a server that has gone: start again
+
+
+def test_poll_wait_stays_in_bounds():
+    assert [poll_wait(v) for v in (None, "", "junk", "-3", "nan", "inf", "7.5")] == [0, 0, 0, 0, 0, 0, 7.5]
+    assert poll_wait("999") == POLL_WAIT_SECONDS
 
 
 def test_resume_after_trusts_only_this_process():

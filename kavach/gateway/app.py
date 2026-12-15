@@ -15,18 +15,20 @@ from __future__ import annotations
 import contextlib
 import hmac
 import json
+import math
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from kavach.gateway.bus import EventBus
 from kavach.gateway.service import BadRequest, GatewayResult, GatewayService
 
 SSE_HEARTBEAT_SECONDS = 15.0
 SSE_REPLAY = 300
+POLL_WAIT_SECONDS = 20.0  # a poll with nothing new is held this long at most, well under any proxy's timeout
 
 
 class KavachHTTPError(Exception):
@@ -85,6 +87,15 @@ def resume_after(last_event_id: str, epoch: str | None) -> int | None:
     if not seq.isdigit() or (claimed and claimed != epoch):
         return None
     return int(seq)
+
+
+def poll_wait(raw: str | None) -> float:
+    """How long a poll may wait for news: the client's ``wait``, kept between 0 and POLL_WAIT_SECONDS."""
+    try:
+        wait = float(raw or 0)
+    except ValueError:
+        return 0.0
+    return min(max(wait, 0.0), POLL_WAIT_SECONDS) if math.isfinite(wait) else 0.0
 
 
 async def sse_lines(
@@ -246,5 +257,19 @@ def create_app(
         )
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         return StreamingResponse(stream, media_type="text/event-stream", headers=headers)
+
+    @app.get("/kavach/events/poll")
+    async def poll_events(request: Request) -> Response:
+        require_admin(request)
+        # The same feed for a dashboard whose stream never arrives, because a tunnel or proxy on the way buffers
+        # Server-Sent Events (Cloudflare's quick tunnels do): it asks for what came after the last id it saw.
+        epoch = f"{request.app.state.started_at:.6f}"
+        after = resume_after(request.query_params.get("after", ""), epoch)
+        bus = _service(request).bus
+        events = await bus.next_batch(replay=SSE_REPLAY, after=after, wait=poll_wait(request.query_params.get("wait")))
+        payload = {"epoch": epoch, "events": [{"id": f"{epoch}:{e.seq}", **e.as_dict()} for e in events]}
+        return Response(
+            json.dumps(payload, default=str), media_type="application/json", headers={"Cache-Control": "no-cache"}
+        )
 
     return app
