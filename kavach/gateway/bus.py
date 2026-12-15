@@ -1,4 +1,5 @@
-"""In-process event bus: decisions, state, ladder moves and alerts, streamed to the dashboard over SSE.
+"""In-process event bus: decisions, state, ladder moves and alerts, streamed to the dashboard over SSE (or polled,
+where a tunnel holds streams back).
 
 Publishing never blocks the order path: each subscriber has a bounded queue, and a slow subscriber loses its oldest
 events instead of slowing the gate down. A short history lets a dashboard that reconnects catch up.
@@ -74,6 +75,29 @@ class EventBus:
         if after is not None and history and after <= history[-1].seq:
             return [e for e in history if e.seq > after]
         return history[-replay:] if replay else []
+
+    async def next_batch(
+        self, *, replay: int = 0, after: int | None = None, wait: float = 0.0, limit: int = 500
+    ) -> list[Event]:
+        """The same feed for a client that polls instead of streaming, because something on its way (a tunnel, a
+        proxy) holds back Server-Sent Events. It gets what came after ``after`` (or the last ``replay`` events when
+        new), oldest first and at most ``limit``. With nothing new yet it waits up to ``wait`` seconds for the next
+        event, so a poll answered as soon as something happens works like a live stream."""
+        waiting = self.backlog(replay=replay, after=after)
+        if waiting or wait <= 0:
+            return waiting[:limit]
+        queue: asyncio.Queue[Event] = asyncio.Queue(maxsize=self._queue_size)
+        self._subscribers.add(queue)
+        try:
+            try:
+                batch = [await asyncio.wait_for(queue.get(), timeout=wait)]
+            except TimeoutError:
+                return []
+            while not queue.empty() and len(batch) < limit:
+                batch.append(queue.get_nowait())
+            return batch
+        finally:
+            self._subscribers.discard(queue)
 
     async def subscribe(
         self, *, replay: int = 0, after: int | None = None, heartbeat: float | None = None
