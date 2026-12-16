@@ -360,13 +360,18 @@ class DeltaRest:
         contract_types: list[str] | None = None,
         underlying_assets: list[str] | None = None,
         unhealthy_count: int = 1,
+        default_ttl_ms: int = 15_000,
     ) -> Any:
-        """Register a heartbeat whose expiry cancels open orders (impact ``products`` or ``contracts``)."""
+        """Register a heartbeat whose expiry cancels open orders (impact ``products`` or ``contracts``).
+
+        Delta answers ``bad_schema`` without ``default_ttl`` (checked on testnet, 16 Dec 2026), although only its docs'
+        example shows the field. Creating an id that exists is accepted, so a restarted server simply re-creates it."""
         if not product_symbols and not contract_types:
             raise ValueError("heartbeat_create needs product_symbols or contract_types")
         body: dict[str, Any] = {
             "heartbeat_id": heartbeat_id,
             "impact": "products" if product_symbols else "contracts",
+            "default_ttl": int(default_ttl_ms),
             "config": [{"action": "cancel_orders", "unhealthy_count": unhealthy_count}],
         }
         if product_symbols:

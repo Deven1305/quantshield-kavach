@@ -66,7 +66,10 @@ class HeartbeatKeeper:
         """One step: create once, then acknowledge if the watcher is healthy (otherwise let the heartbeat lapse)."""
         if not self.created:
             await self._rest.heartbeat_create(
-                self.heartbeat_id, contract_types=self._contract_types, underlying_assets=self._underlyings
+                self.heartbeat_id,
+                contract_types=self._contract_types,
+                underlying_assets=self._underlyings,
+                default_ttl_ms=self.ttl_ms,
             )
             self.created = True
         if not self._healthy():
@@ -83,6 +86,8 @@ class HeartbeatKeeper:
             try:
                 await self.beat()
             except Exception as exc:  # keep trying: Delta cancels the orders anyway if acks stay missing
-                self.error = f"{type(exc).__name__}: {exc}"
-                log.warning("heartbeat step failed: %s", self.error)
+                error = f"{type(exc).__name__}: {exc}"
+                if error != self.error:  # once per new error, not every few seconds while it lasts
+                    log.warning("heartbeat step failed: %s", error)
+                self.error = error
             await self._sleep(self._every)

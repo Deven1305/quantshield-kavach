@@ -249,9 +249,13 @@ async def test_heartbeat_bodies_match_the_docs(client):
     assert json.loads(create.calls.last.request.content) == {
         "heartbeat_id": "kavach-watch",
         "impact": "products",
+        "default_ttl": 15000,  # Delta answers bad_schema without it (testnet, 16 Dec 2026)
         "config": [{"action": "cancel_orders", "unhealthy_count": 1}],
         "product_symbols": ["BTCUSD"],
     }
+    await client.heartbeat_create("kavach-watch", contract_types=["perpetual_futures"], default_ttl_ms=30_000)
+    body = json.loads(create.calls.last.request.content)
+    assert body["impact"] == "contracts" and body["default_ttl"] == 30000
     assert json.loads(ack.calls.last.request.content) == {"heartbeat_id": "kavach-watch", "ttl": 15000}
 
 

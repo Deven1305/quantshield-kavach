@@ -1,5 +1,7 @@
 """The heartbeat creates once and acknowledges only while the watcher is healthy."""
 
+import asyncio
+
 import pytest
 
 from kavach.actions.heartbeat import HeartbeatKeeper
@@ -36,6 +38,7 @@ async def test_heartbeat_creates_once_and_acks_only_while_the_watcher_is_healthy
     assert rest.calls[0][2] == {
         "contract_types": ["perpetual_futures", "call_options", "put_options"],
         "underlying_assets": ["BTC"],
+        "default_ttl_ms": 15_000,
     }
     assert keeper.status()["alive"] and keeper.status()["acks"] == 2
     healthy["ok"] = False  # the watcher stopped ticking: let the heartbeat lapse so Delta cancels the orders
@@ -50,3 +53,19 @@ async def test_heartbeat_errors_are_kept_and_retried():
     with pytest.raises(RuntimeError):
         await keeper.beat()
     assert keeper.created and keeper.last_ack is None
+
+
+async def test_a_lasting_error_is_logged_once_not_every_step(caplog):
+    keeper = HeartbeatKeeper(FakeRest(fail_ack=True), clock=Clock(), every_seconds=0)
+    steps = {"n": 0}
+
+    async def sleep(_seconds):
+        steps["n"] += 1
+        if steps["n"] == 4:
+            raise asyncio.CancelledError
+
+    keeper._sleep = sleep
+    with caplog.at_level("WARNING", logger="kavach.actions.heartbeat"), pytest.raises(asyncio.CancelledError):
+        await keeper.run()
+    assert steps["n"] == 4 and keeper.error == "RuntimeError: 503 from testnet"
+    assert len([r for r in caplog.records if "heartbeat step failed" in r.getMessage()]) == 1
