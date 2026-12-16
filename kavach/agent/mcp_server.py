@@ -20,6 +20,7 @@ from mcp.server import MCPServer
 
 from kavach.agent.news_tool import register_news
 from kavach.config import get_settings
+from kavach.delta.models import CANCEL_EVERY_KIND
 from kavach.sims.principals import AGENT_ID
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8080"
@@ -83,7 +84,9 @@ def build_server(client: httpx.AsyncClient, *, news_mode: str = "attack") -> MCP
 
     @mcp.tool(description="Cancel all open orders, optionally for one product id.")
     async def cancel_all_orders(product_id: int | None = None) -> dict[str, Any]:
-        body = {"product_id": product_id} if product_id is not None else {}
+        body: dict[str, Any] = dict(CANCEL_EVERY_KIND)  # Delta cancels nothing without these flags
+        if product_id is not None:
+            body["product_id"] = product_id
         return answer(await client.request("DELETE", "/v2/orders/all", json=body))
 
     @mcp.tool(description="Close every position on the account (portfolio and isolated). Needs the owner's 2FA.")

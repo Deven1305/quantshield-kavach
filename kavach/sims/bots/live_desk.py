@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from kavach.delta.models import Product, round_to_tick
+from kavach.delta.models import CANCEL_EVERY_KIND, Product, round_to_tick
 from kavach.gateway.service import GatewayResult, GatewayService
 from kavach.sims.principals import FLEET_ID
 from kavach.state import risk
@@ -147,7 +147,7 @@ class LiveDesk:
         if len(self._open[symbol]) >= MAX_OPEN_PER_SYMBOL:
             # one cancel-all for the symbol rather than single cancels: a resting quote may have filled meanwhile,
             # and cancelling it by id would only earn an "order not open" from the venue
-            await self._service.cancel_all(self.principal, {"product_id": product.id})
+            await self._service.cancel_all(self.principal, {**CANCEL_EVERY_KIND, "product_id": product.id})
             self._open[symbol].clear()
         position = self._position(symbol)
         side = "sell" if position > MAX_POSITION // 2 else "buy" if position < -MAX_POSITION // 2 else None
@@ -231,7 +231,7 @@ class LiveDesk:
             refused = [r for r in results if r.status_code == 403]
             result = refused[0] if refused else results[-1]
             outcome["refused_of_burst"] = f"{len(refused)} of {LOOP_BURST}"
-            await self._service.cancel_all(self.principal, {"product_id": product.id})
+            await self._service.cancel_all(self.principal, {**CANCEL_EVERY_KIND, "product_id": product.id})
             self._open[symbol].clear()
         error = result.payload.get("error") if isinstance(result.payload, dict) else None
         outcome |= {
@@ -286,7 +286,7 @@ class LiveDesk:
             for symbol in self.symbols:  # leave nothing resting
                 product = self._product(symbol)
                 if product is not None:
-                    await self._service.cancel_all(self.principal, {"product_id": product.id})
+                    await self._service.cancel_all(self.principal, {**CANCEL_EVERY_KIND, "product_id": product.id})
                 self._open[symbol].clear()
 
     @property
