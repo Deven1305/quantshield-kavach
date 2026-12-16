@@ -3,11 +3,13 @@
 import json
 import socket
 
+from kavach.tools import serve
 from kavach.tools.serve import (
     RESTART_LIMIT,
     RESTART_WINDOW,
     Part,
     cloudflare_url,
+    find_tool,
     link_note,
     pick_tunnel,
     port_in_use,
@@ -72,3 +74,12 @@ def test_the_public_link_is_only_called_live_once_it_answers():
     assert "did not answer" in link_note(link, "cloudflare", answers=lambda url: False)
     assert "retrying" in link_note(None, "cloudflare", answers=lambda url: True)
     assert link_note(None, "none", answers=lambda url: True) == ""
+
+
+def test_a_tool_is_found_where_its_installer_put_it(tmp_path, monkeypatch):
+    exe = tmp_path / "tailscale.exe"
+    exe.write_text("")
+    monkeypatch.setitem(serve.INSTALL_PATHS, "tailscale", (str(exe),))
+    assert find_tool("tailscale", which=lambda name: None) == str(exe)  # not on PATH yet
+    assert find_tool("tailscale", which=lambda name: "C:/bin/tailscale.exe") == "C:/bin/tailscale.exe"
+    assert find_tool("nothing-like-this", which=lambda name: None) is None

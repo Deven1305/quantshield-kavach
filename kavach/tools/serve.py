@@ -57,7 +57,25 @@ def cloudflare_url(text: str) -> str | None:
     return found[-1] if found else None
 
 
-def pick_tunnel(choice: str, which: Callable[[str], str | None] = shutil.which) -> str:
+# Where the Windows installers put the tunnel tools: a terminal opened before the install has no PATH entry for them.
+INSTALL_PATHS = {
+    "tailscale": (r"C:\Program Files\Tailscale\tailscale.exe",),
+    "cloudflared": (
+        r"C:\Program Files (x86)\cloudflared\cloudflared.exe",
+        r"C:\Program Files\cloudflared\cloudflared.exe",
+    ),
+}
+
+
+def find_tool(name: str, which: Callable[[str], str | None] = shutil.which) -> str | None:
+    """The tool on PATH, or where its Windows installer puts it."""
+    found = which(name)
+    if found:
+        return found
+    return next((path for path in INSTALL_PATHS.get(name, ()) if Path(path).exists()), None)
+
+
+def pick_tunnel(choice: str, which: Callable[[str], str | None] = find_tool) -> str:
     if choice != "auto":
         return choice
     if which("tailscale"):
@@ -298,7 +316,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     tunnel = pick_tunnel(args.tunnel)
-    tailscale = shutil.which("tailscale")
+    tailscale = find_tool("tailscale")
     host = None
     if tunnel == "tailscale" and tailscale is None:
         print("Tailscale is not installed: get it from tailscale.com/download, or use --tunnel cloudflare.")
@@ -309,7 +327,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if host is None:
             print("Tailscale is not signed in: run `tailscale up` once, then start this again.")
             return 1
-    if tunnel == "cloudflare" and shutil.which("cloudflared") is None:
+    if tunnel == "cloudflare" and find_tool("cloudflared") is None:
         print("cloudflared is not installed: `winget install --id Cloudflare.cloudflared`, or use --tunnel tailscale.")
         return 1
     public_hosts = host if tunnel == "tailscale" else ".trycloudflare.com" if tunnel == "cloudflare" else None
@@ -332,7 +350,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     ]
     if tunnel == "cloudflare":
-        cloudflared = shutil.which("cloudflared") or "cloudflared"
+        cloudflared = find_tool("cloudflared") or "cloudflared"
         command = [cloudflared, "tunnel", "--url", f"http://127.0.0.1:{WEB_PORT}"]
         parts.append(Part("tunnel", command, REPO_ROOT, environment, LOG_DIR / "tunnel.log"))
 
