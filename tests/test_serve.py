@@ -8,6 +8,8 @@ from kavach.tools.serve import (
     RESTART_LIMIT,
     RESTART_WINDOW,
     Part,
+    account_line,
+    alerts_line,
     cloudflare_url,
     find_tool,
     link_note,
@@ -83,3 +85,18 @@ def test_a_tool_is_found_where_its_installer_put_it(tmp_path, monkeypatch):
     assert find_tool("tailscale", which=lambda name: None) == str(exe)  # not on PATH yet
     assert find_tool("tailscale", which=lambda name: "C:/bin/tailscale.exe") == "C:/bin/tailscale.exe"
     assert find_tool("nothing-like-this", which=lambda name: None) is None
+
+
+def test_the_status_block_says_whether_each_add_on_is_on_off_or_failing():
+    assert account_line({"available": True, "read_only": True}) == "connected, read-only"
+    assert account_line({"available": False, "reason": "set DELTA_READ_API_KEY"}).startswith("not set up (optional")
+    refused = account_line(
+        {"available": False, "error": "DeltaIPNotWhitelisted", "error_code": "ip_not_whitelisted_for_api_key"}
+    )
+    assert refused.startswith("REFUSED (ip_not_whitelisted_for_api_key)") and "check_keys" in refused
+    assert account_line({}) == "unknown (the server did not say)"
+    assert alerts_line({"alerts": {"channel": "console"}}).startswith("this console (Telegram not set up")
+    ok = {"alerts": {"channel": "telegram", "telegram": {"ok": True, "bot": "@kv_bot"}}}
+    assert alerts_line(ok) == "Telegram @kv_bot and this console"
+    failing = {"alerts": {"channel": "telegram", "telegram": {"ok": False, "error": "Unauthorized"}}}
+    assert alerts_line(failing).startswith("Telegram NOT ANSWERING: Unauthorized")

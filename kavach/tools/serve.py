@@ -23,6 +23,7 @@ from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -273,11 +274,39 @@ def link_note(link: str | None, tunnel: str, answers: Callable[[str], bool] = li
     )
 
 
-def print_ready(link: str | None, web_port: int, note: str = "") -> None:
+def account_line(view: dict[str, Any] | None) -> str:
+    """The real Delta India account, as the server reads it: on, off (optional) or failing, and what to do."""
+    if not view:
+        return "unknown (the server did not say)"
+    if view.get("available"):
+        return "connected, read-only"
+    if view.get("reason"):
+        return "not set up (optional: docs/OPTIONAL_SETUP.md)"
+    code = view.get("error_code") or view.get("error") or "refused"
+    return f"REFUSED ({code}): run uv run python -m kavach.tools.check_keys"
+
+
+def alerts_line(status: dict[str, Any]) -> str:
+    alerts = status.get("alerts") or {}
+    if alerts.get("channel") != "telegram":
+        return "this console (Telegram not set up: optional, docs/OPTIONAL_SETUP.md)"
+    telegram = alerts.get("telegram") or {}
+    if telegram.get("ok") is False:
+        return f"Telegram NOT ANSWERING: {telegram.get('error')}; alerts still show in the console"
+    return f"Telegram {telegram.get('bot') or ''} and this console".replace("  ", " ")
+
+
+def _get(url: str) -> dict[str, Any]:
     try:
-        status = httpx.get(f"http://127.0.0.1:{web_port}/kavach/console/status", timeout=5).json()
+        reply = httpx.get(url, timeout=15).json()
     except (httpx.HTTPError, ValueError):
-        status = {}
+        return {}
+    return reply if isinstance(reply, dict) else {}
+
+
+def print_ready(link: str | None, web_port: int, note: str = "") -> None:
+    status = _get(f"http://127.0.0.1:{web_port}/kavach/console/status")
+    account = _get(f"http://127.0.0.1:{web_port}/kavach/account/live")
     ip = public_ip()
     print("\n" + "=" * 72)
     print("KAVACH is running.")
@@ -287,7 +316,8 @@ def print_ready(link: str | None, web_port: int, note: str = "") -> None:
         print(f"                  {note}")
     print(f"  This machine    http://127.0.0.1:{web_port}")
     print(f"  Venue           {status.get('venue', '?')}  ({(status.get('prices') or {}).get('source', 'prices ?')})")
-    print(f"  Your Delta account (read-only)  {'connected' if status.get('live_account') else 'not connected'}")
+    print(f"  Real account    {account_line(account)}")
+    print(f"  Alerts          {alerts_line(status)}")
     print(f"  Public IP       {ip or '?'}  (whitelist it on your Delta API keys)")
     print("  The computer stays awake while this runs. Press Ctrl+C to stop.")
     print("=" * 72 + "\n", flush=True)
