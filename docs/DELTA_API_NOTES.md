@@ -89,7 +89,8 @@ Other order endpoints
 - Create: `POST /v2/heartbeat/create` with `{heartbeat_id, impact, contract_types, underlying_assets, product_symbols, config: [{action, unhealthy_count, value}]}` **(corrected)**:
   - `impact` is `contracts` (every product matching `contract_types` and the optional `underlying_assets`) or `products` (only `product_symbols`); it was low/medium/high before 16 Oct 2026.
   - `action` is `cancel_orders` or `spreads`; `value` is required only for `spreads`.
-  - `default_ttl` appears in the endpoint example but not in the Dead Man's Switch guide: check it on testnet before relying on it.
+  - `default_ttl` appears only in the endpoint example, yet it is **required**: without it testnet answers HTTP 400 `bad_schema` **(checked on testnet, 16 Dec 2026)**. `product_symbols` and `config[].value` may be left out for `contracts` and `cancel_orders`.
+  - Creating an id that already exists is accepted, so a restarted client can simply create again. There is no delete endpoint: an acknowledgement with `ttl: 0` leaves a heartbeat inert (`GET /v2/heartbeat?user_id=...` then shows no status and no `next_ack_required_by`).
 - Acknowledge (keep alive): `POST /v2/heartbeat` with `{heartbeat_id, ttl}`; `ttl` is in **milliseconds** and `0` disables the heartbeat. Delta recommends an acknowledgement about every 30 s.
 - Read: `GET /v2/heartbeat` returns `status`, `last_ack` and `next_ack_required_by`.
 - When acknowledgements stop, Delta **cancels open orders** in scope. It never closes positions.
