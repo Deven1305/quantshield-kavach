@@ -73,7 +73,7 @@ Place: `POST /v2/orders`. Body fields:
 Other order endpoints
 - Edit: `PUT /v2/orders`
 - Cancel: `DELETE /v2/orders` with `{id, client_order_id, product_id}`
-- Cancel all: `DELETE /v2/orders/all` with `product_id` or a comma-separated `contract_types` string, plus flags `cancel_limit_orders`, `cancel_stop_orders`, `cancel_reduce_only_orders` **(confirmed)**. If both are sent, `product_id` wins; if neither, every open order is cancelled.
+- Cancel all: `DELETE /v2/orders/all` with `product_id` or a comma-separated `contract_types` string, plus flags `cancel_limit_orders`, `cancel_stop_orders`, `cancel_reduce_only_orders` **(confirmed)**. If both are sent, `product_id` wins; if neither, every open order is cancelled. **The flags are not optional in practice:** with none of them set, testnet answers HTTP 200 and cancels nothing (checked 16 Dec 2026), so always send the kinds to cancel.
 - Batch: `POST`, `PUT`, `DELETE /v2/orders/batch`: at most 50 orders, all for the same contract; `ioc` is not accepted for batch create
 - Open orders: `GET /v2/orders`
 
