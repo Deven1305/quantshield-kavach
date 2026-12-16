@@ -74,7 +74,7 @@ async def test_a_refused_read_names_delta_s_own_code():
                 "GET /v2/wallet/balances failed: HTTP 401", code="ip_not_whitelisted_for_api_key"
             )
 
-    view = await TestnetAccount(Refused(), StateCache(), clock=Clock(), name="delta-india").read(85.0)
+    view = await TestnetAccount(Refused(), StateCache(), clock=Clock()).read(85.0)
     assert view["available"] is False and view["error_code"] == "ip_not_whitelisted_for_api_key"
 
 
@@ -85,8 +85,8 @@ class FillsRest(FakeRest):
         return {"result": [fill]}
 
 
-async def test_the_live_account_is_read_only_and_shows_fills():
-    view = await TestnetAccount(FillsRest(), StateCache(), clock=Clock(), name="delta-india").read(85.0)
-    assert view["venue"] == "delta-india" and view["read_only"] is True
+async def test_the_account_shows_its_latest_fills():
+    view = await TestnetAccount(FillsRest(), StateCache(), clock=Clock()).read(85.0)
+    assert view["venue"] == "delta-testnet" and "read_only" not in view
     assert view["fills"][0] == {"ts": 1797250000.0, "symbol": "BTCUSD", "side": "buy", "size": 2.0, "price": 46900.0,
                                 "fee_usd": 0.05, "order_id": 9}  # fmt: skip

@@ -1,17 +1,13 @@
 """Alerts: the deck's Hinglish L4 card word for word, every kind in every language from the event's numbers only,
-Indian digit grouping, one message per incident, Telegram's buttons, and a resume that needs a verified code."""
-
-import asyncio
-import json
+Indian digit grouping, one message per incident, and the owner's three actions under each alert."""
 
 import httpx
 import jinja2
 import pytest
-import respx
 
 from kavach.alerts.dispatcher import AlertDispatcher
+from kavach.alerts.notify import ConsoleNotifier
 from kavach.alerts.render import BUTTONS, KINDS, LANGS, inr, render
-from kavach.alerts.telegram import ConsoleNotifier, TelegramNotifier
 from kavach.gateway.bus import Event
 
 DECK_EVENT = {
@@ -112,7 +108,7 @@ async def test_one_message_per_incident_per_key():
     herd = Event(1, "herd", 1000.0, {"count": 10, "archetype": "options_seller", "tripped": "riya-7f2a"})
     first, again = await dispatcher.handle(herd), await dispatcher.handle(herd)
     assert first["channel"] == "console" and first["delivered"] and again is None
-    assert first["buttons"] == ["Resume (2FA)", "Keep paused", "Show report"]  # what the dashboard's phone draws
+    assert first["buttons"] == ["Resume (2FA)", "Keep paused", "Show report"]  # the owner's actions under the alert
     assert len(console.sent) == 1 and "10 options_seller keys look like riya-7f2a" in console.sent[0]
     breach = Event(
         2,
@@ -160,58 +156,7 @@ async def test_an_l1_alert_reads_like_a_person_wrote_it():
     assert "P&L slope (Rs/min) -14.4 (forecast -3.4 to 4.9), p = 0.0002." in alert["text"]
 
 
-TOKEN, CHAT = "123:secret-token", "4242"
-
-
-@respx.mock
-async def test_telegram_sends_three_buttons():
-    route = respx.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage").mock(
-        return_value=httpx.Response(200, json={"ok": True, "result": {"message_id": 7}})
-    )
-    notifier = TelegramNotifier(TOKEN, CHAT)
-    outcome = await notifier.send(DECK_CARD, BUTTONS["hinglish"], key="riya-7f2a", kind="l4")
-    assert outcome == {"channel": "telegram", "delivered": True, "message_id": 7}
-    sent = json.loads(route.calls.last.request.content)
-    assert sent["chat_id"] == CHAT and sent["text"] == DECK_CARD
-    buttons = sent["reply_markup"]["inline_keyboard"][0]
-    assert [(b["text"], b["callback_data"]) for b in buttons] == [
-        ("Resume (2FA)", "resume:riya-7f2a"), ("Paused rakho", "keep:riya-7f2a"), ("Report dekho", "report:riya-7f2a"),
-    ]  # fmt: skip
-
-
-@respx.mock
-async def test_resume_from_the_chat_needs_a_code_that_verifies():
-    respx.post(url__regex=rf"https://api.telegram.org/bot{TOKEN}/.*").mock(
-        return_value=httpx.Response(200, json={"ok": True})
-    )
-    notifier = TelegramNotifier(TOKEN, CHAT)
-    resumed = []
-
-    async def resume(key, code):
-        resumed.append((key, code))
-        return code == "123456"
-
-    def press(action, chat=CHAT):
-        return {"callback_query": {"id": "q", "data": f"{action}:riya-7f2a", "message": {"chat": {"id": int(chat)}}}}
-
-    def text(body, chat=CHAT):
-        return {"message": {"chat": {"id": int(chat)}, "text": body}}
-
-    assert await notifier.handle(press("resume", chat="999"), resume=resume, report=str) is None  # someone else's chat
-    assert await notifier.handle(press("resume"), resume=resume, report=str) == "asked for a code for riya-7f2a"
-    assert await notifier.handle(text("hello"), resume=resume, report=str) is None
-    assert await notifier.handle(text("000000"), resume=resume, report=str) == "resume riya-7f2a: refused"
-    await notifier.handle(press("resume"), resume=resume, report=str)
-    assert await notifier.handle(text(" 123456 "), resume=resume, report=str) == "resume riya-7f2a: ok"
-    assert resumed == [("riya-7f2a", "000000"), ("riya-7f2a", "123456")]
-    assert await notifier.handle(press("keep"), resume=resume, report=str) == "kept riya-7f2a paused"
-    assert (
-        await notifier.handle(press("report"), resume=resume, report=lambda k: f"report {k}")
-        == "sent the report for riya-7f2a"
-    )
-
-
-async def test_the_server_alerts_on_the_console_without_a_telegram_token(tmp_path, monkeypatch):
+async def test_the_server_sends_alerts_to_the_console(tmp_path, monkeypatch):
     from pydantic import SecretStr
 
     from kavach.config import Settings
@@ -228,66 +173,3 @@ async def test_the_server_alerts_on_the_console_without_a_telegram_token(tmp_pat
         async with httpx.AsyncClient(transport=transport, base_url="http://kavach") as client:
             assert (await client.get("/kavach/alerts")).status_code == 401
             assert (await client.get("/kavach/alerts", headers={"kavach-admin": "admin"})).json() == []
-
-
-BASE = f"https://api.telegram.org/bot{TOKEN}"
-
-
-@respx.mock
-async def test_telegram_check_names_the_bot_or_says_what_is_wrong():
-    me = respx.post(f"{BASE}/getMe").mock(
-        return_value=httpx.Response(200, json={"ok": True, "result": {"username": "kavach_owner_bot"}})
-    )
-    chat = respx.post(f"{BASE}/getChat").mock(return_value=httpx.Response(200, json={"ok": True, "result": {}}))
-    assert await TelegramNotifier(TOKEN, CHAT).check() == {"ok": True, "bot": "@kavach_owner_bot"}
-    chat.mock(return_value=httpx.Response(400, json={"ok": False, "description": "Bad Request: chat not found"}))
-    missing = await TelegramNotifier(TOKEN, CHAT).check()
-    assert missing["ok"] is False and missing["bot"] == "@kavach_owner_bot" and "chat not found" in missing["error"]
-    me.mock(return_value=httpx.Response(401, json={"ok": False, "error_code": 401, "description": "Unauthorized"}))
-    assert await TelegramNotifier(TOKEN, CHAT).check() == {"ok": False, "error": "Unauthorized"}
-    me.mock(side_effect=httpx.ConnectError("no route"))
-    assert await TelegramNotifier(TOKEN, CHAT).check() == {
-        "ok": False,
-        "error": "Telegram did not answer (ConnectError)",
-    }
-
-
-def stop_after(n):
-    """A sleep that records its waits and ends the poll after ``n`` of them."""
-    waits = []
-
-    async def sleep(seconds):
-        waits.append(seconds)
-        if len(waits) == n:
-            raise asyncio.CancelledError
-
-    return waits, sleep
-
-
-@respx.mock
-async def test_the_poll_waits_instead_of_spinning_when_telegram_refuses(caplog):
-    refused = {"ok": False, "error_code": 409, "description": "Conflict: terminated by other getUpdates request"}
-    route = respx.post(f"{BASE}/getUpdates").mock(return_value=httpx.Response(409, json=refused))
-    waits, sleep = stop_after(3)
-    notifier = TelegramNotifier(TOKEN, CHAT, sleep=sleep)
-    with caplog.at_level("WARNING", logger="kavach.alerts"), pytest.raises(asyncio.CancelledError):
-        await notifier.poll(resume=None, report=str)
-    assert waits == [10, 10, 10] and route.call_count == 3
-    assert len([r for r in caplog.records if "poll refused" in r.getMessage()]) == 1  # logged once while it lasts
-    assert route.calls.last.request.extensions["timeout"]["read"] == 35  # outlasts Telegram's 25 s long poll
-    assert TOKEN not in caplog.text
-
-
-@respx.mock
-async def test_the_poll_survives_broken_replies_and_a_wrong_token_waits_longer():
-    route = respx.post(f"{BASE}/getUpdates").mock(
-        side_effect=[
-            httpx.Response(502, text="<html>bad gateway</html>"),
-            httpx.ConnectError("down"),
-            httpx.Response(401, json={"ok": False, "error_code": 401, "description": "Unauthorized"}),
-        ]
-    )
-    waits, sleep = stop_after(3)
-    with pytest.raises(asyncio.CancelledError):
-        await TelegramNotifier(TOKEN, CHAT, sleep=sleep).poll(resume=None, report=str)
-    assert waits == [10, 5, 60] and route.call_count == 3

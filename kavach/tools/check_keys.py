@@ -1,10 +1,9 @@
-"""Check every Delta key and the Telegram bot in .env against the real services, without printing a secret.
+"""Check every Delta key in .env against Delta's testnet, without printing a secret.
 
     uv run python -m kavach.tools.check_keys
 
-Each Delta key gets one signed read (its wallet balances): ACCEPTED, or REFUSED with Delta's own code and what to do.
-The real Delta India key is read through the read-only client, which cannot send anything but a GET. Telegram: the
-bot's name, and whether it can reach your chat. Optional items that are not set are listed as such.
+Each key gets one signed read (its wallet balances): ACCEPTED, or REFUSED with Delta's own code and what to do (for
+example the IP to whitelist after moving to another network). Keys that are not set are listed as such.
 
 Exit code 0 when everything that is set works, 1 otherwise. Safe to run while KAVACH runs.
 """
@@ -20,12 +19,10 @@ from typing import Any
 
 from pydantic import SecretStr, ValidationError
 
-from kavach.alerts.telegram import TelegramNotifier
 from kavach.config import Settings
 from kavach.delta.errors import error_code
 from kavach.delta.rest import DeltaRest
 
-GUIDE = "docs/OPTIONAL_SETUP.md"
 IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 WHITELIST = "add this machine's public IP{ip} to the key's whitelist at Delta (only Indian IPs can be whitelisted)"
 WRONG_SITE = "Delta does not know this key here: demo keys work only on testnet, real keys only on Delta India"
@@ -87,12 +84,11 @@ async def check_delta(
     key: SecretStr | None,
     secret: SecretStr | None,
     *,
-    read_only: bool,
     optional: bool,
 ) -> Check:
     if key is None or secret is None:
-        return Check(label, variable, "unset", f"optional: see {GUIDE}" if optional else "")
-    async with DeltaRest(base_url, key.get_secret_value(), secret.get_secret_value(), read_only=read_only) as rest:
+        return Check(label, variable, "unset", "optional" if optional else "")
+    async with DeltaRest(base_url, key.get_secret_value(), secret.get_secret_value()) as rest:
         try:
             reply = await rest.send("GET", "/v2/wallet/balances", signed=True)
         except Exception as exc:  # the network, not the key
@@ -104,33 +100,6 @@ async def check_delta(
     return Check(label, variable, "refused", f"{code}: {hint}" if hint else code)
 
 
-async def check_telegram(settings: Settings, notifier: TelegramNotifier | None = None) -> Check:
-    label, variable = "Telegram alerts", "TELEGRAM_BOT_TOKEN"
-    token = settings.telegram_bot_token
-    if token is None:
-        return Check(label, variable, "unset", f"optional: see {GUIDE}")
-    chat = settings.telegram_chat_id
-    bot = notifier or TelegramNotifier(token.get_secret_value(), chat or "0")
-    try:
-        if not chat:
-            me = await bot._call("getMe", {})
-            if not me.get("ok"):
-                return Check(label, variable, "refused", str(me.get("description") or "the token was refused"))
-            return Check(
-                label,
-                variable,
-                "refused",
-                "the token works, but no chat yet: run uv run python -m kavach.tools.telegram_setup",
-            )
-        health = await bot.check()
-    finally:
-        if notifier is None:
-            await bot.aclose()
-    if health.get("ok"):
-        return Check(label, variable, "ok", f"{health.get('bot')} reaches your chat")
-    return Check(label, variable, "refused", str(health.get("error")))
-
-
 async def run(settings: Settings) -> list[Check]:
     return [
         await check_delta(
@@ -139,7 +108,6 @@ async def run(settings: Settings) -> list[Check]:
             settings.delta_base_url,
             settings.delta_api_key,
             settings.delta_api_secret,
-            read_only=False,
             optional=settings.kavach_venue not in ("testnet", "auto"),
         ),
         await check_delta(
@@ -148,19 +116,8 @@ async def run(settings: Settings) -> list[Check]:
             settings.delta_base_url,
             settings.delta_api_key_b,
             settings.delta_api_secret_b,
-            read_only=False,
             optional=True,
         ),
-        await check_delta(
-            "Your real Delta India account",
-            "DELTA_READ_API_KEY",
-            settings.delta_read_base_url,
-            settings.delta_read_api_key,
-            settings.delta_read_api_secret,
-            read_only=True,
-            optional=True,
-        ),
-        await check_telegram(settings),
     ]
 
 

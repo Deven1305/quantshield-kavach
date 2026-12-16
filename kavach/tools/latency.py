@@ -1,4 +1,4 @@
-"""Measure the latencies the dashboard's KPI row shows, over many orders, for the table in docs/PROGRESS.md.
+"""Measure the latencies the dashboard's KPI row shows, over many orders.
 
     uv run python -m kavach.tools.latency                  # local: Cedar and the proxy; nothing leaves the machine
     uv run python -m kavach.tools.latency --testnet 1000   # also the upstream time to Delta India testnet (needs .env)

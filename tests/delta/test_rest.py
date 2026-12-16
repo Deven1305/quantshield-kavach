@@ -272,24 +272,6 @@ async def test_cancel_all_sends_every_flag(client):
 
 
 @respx.mock
-async def test_a_read_only_client_reads_delta_india_and_refuses_writes():
-    from kavach.delta.signing import ProductionSigningRefused
-
-    route = respx.get("https://api.india.delta.exchange/v2/wallet/balances").mock(
-        return_value=httpx.Response(200, json={"success": True, "result": []})
-    )
-    orders = respx.post("https://api.india.delta.exchange/v2/orders").mock(return_value=httpx.Response(200))
-    async with DeltaRest("https://api.india.delta.exchange", "k", "s", read_only=True) as rest:
-        assert rest.result(await rest.get_wallet_balances()) == []
-        assert route.calls.last.request.headers["api-key"] == "k"
-        with pytest.raises(ProductionSigningRefused):
-            await rest.send("POST", "/v2/orders", body={"product_symbol": "BTCUSD", "size": 1, "side": "buy"})
-        with pytest.raises(ProductionSigningRefused):
-            await rest.send("DELETE", "/v2/orders/all", body={})
-    assert not orders.called  # nothing was sent
-
-
-@respx.mock
 async def test_a_normal_client_still_cannot_sign_for_production():
     from kavach.delta.signing import ProductionSigningRefused
 

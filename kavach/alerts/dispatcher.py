@@ -59,7 +59,7 @@ FEATURES = {
 
 
 def _num(value: Any) -> str:
-    """A measured value as a person reads it on a phone: -14.4, not -14.368466."""
+    """A measured value as a person reads it: -14.4, not -14.368466."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return str(value)
     if isinstance(value, int) or abs(value) >= 100:
@@ -226,7 +226,7 @@ class AlertDispatcher:
         self._last_sent[(key, kind)] = now
         text = render(kind, fields, self.lang)
         outcome = await self.notifier.send(text, BUTTONS[self.lang], key=key, kind=kind)
-        buttons = list(BUTTONS[self.lang])  # as the owner's phone shows them under the message
+        buttons = list(BUTTONS[self.lang])  # the owner's actions, shown under the alert
         alert = {
             "ts": now,
             "key": key,

@@ -50,7 +50,7 @@ async def test_scenario_one_runs_from_the_dashboard_route(tmp_path):
             actions = [e.data for e in events if e.data["kind"] == "timeline" and e.data["topic"] == "action"]
             assert actions and all(a["action"] and a["key"] for a in actions)  # its own kind, kept apart
             alerts = [e.data for e in app.state.gateway.bus.recent("alert") if e.data.get("scenario") == "s1_crash"]
-            assert alerts and alerts[0]["channel"] == "console"  # no Telegram token in these settings
+            assert alerts and alerts[0]["channel"] == "console"  # alerts go to the console
             last = (await client.get("/kavach/scenarios/last")).json()["s1_crash"]  # for a dashboard that reloads
             assert last[0]["data"]["kind"] == "start" and last[0]["data"]["run"] and last[0]["seq"] and last[0]["ts"]
             assert last[-1]["data"]["kind"] == "result" and {"scenario", "alert"} <= {e["topic"] for e in last}

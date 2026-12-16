@@ -32,7 +32,7 @@ from kavach.actions.runner import LadderRunner, build_ladder
 from kavach.actions.throttle import ThrottleBook
 from kavach.alerts.api import create_alerts_router
 from kavach.alerts.dispatcher import AlertDispatcher
-from kavach.alerts.telegram import ConsoleNotifier, TelegramNotifier
+from kavach.alerts.notify import ConsoleNotifier
 from kavach.config import REPO_ROOT, Settings, get_settings
 from kavach.console.account import TestnetAccount
 from kavach.console.api import create_console_router
@@ -208,19 +208,6 @@ def build_market(settings: Settings, service: GatewayService) -> LiveMarket | No
     return None
 
 
-def build_live_account(settings: Settings, service: GatewayService) -> TestnetAccount | None:
-    """The trader's real Delta India account, read (never traded) with a read-only key, when one is in .env."""
-    if settings.delta_read_api_key is None or settings.delta_read_api_secret is None:
-        return None
-    rest = DeltaRest(
-        settings.delta_read_base_url,
-        settings.delta_read_api_key.get_secret_value(),
-        settings.delta_read_api_secret.get_secret_value(),
-        read_only=True,
-    )
-    return TestnetAccount(rest, service.state, name="delta-india")
-
-
 async def prime_market(market: LiveMarket | None) -> None:
     """One poll before serving, so the first orders are not refused for want of a price."""
     if market is None:
@@ -276,41 +263,10 @@ async def observe_herd(radar: HerdRadar, *, speed: float = 1.0) -> None:
 ALERT_NAMES = {RIYA_ID: "Riya"}
 
 
-def build_notifier(settings: Settings) -> ConsoleNotifier | TelegramNotifier:
-    """Telegram when a bot token and chat are set in .env; the console otherwise."""
-    if settings.telegram_bot_token is not None and settings.telegram_chat_id:
-        return TelegramNotifier(settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id)
+def build_notifier(settings: Settings) -> ConsoleNotifier:
+    """Alerts go to the console (and the server's log), where the owner acts on them."""
+    del settings
     return ConsoleNotifier()
-
-
-async def telegram_health(notifier: ConsoleNotifier | TelegramNotifier) -> dict[str, Any] | None:
-    """Whether Telegram answers, checked once at start, so the console and the launcher can say so plainly."""
-    if not isinstance(notifier, TelegramNotifier):
-        return None
-    try:
-        return await asyncio.wait_for(notifier.check(), timeout=8)
-    except TimeoutError:
-        return {"ok": False, "error": "Telegram did not answer within 8 s"}
-
-
-def telegram_tasks(
-    notifier: ConsoleNotifier | TelegramNotifier, service: GatewayService, ladder: LadderRunner
-) -> list[asyncio.Task[None]]:
-    """The chat's buttons: resume needs the owner's TOTP code, typed in the chat; report shows the key's state."""
-    if not isinstance(notifier, TelegramNotifier):
-        return []
-
-    async def resume(key: str, code: str) -> bool:
-        if not service.verify_owner_code(code):
-            return False
-        ladder.resume(key)
-        return True
-
-    def report(key: str) -> str:
-        snap = service.state.snapshot(key)
-        return f"{key}: {ladder.ladder.mode(key)}, day P&L Rs {snap.day_pnl_inr:,}, net delta {snap.net_delta_btc} BTC"
-
-    return [asyncio.create_task(notifier.poll(resume=resume, report=report))]
 
 
 async def load_forecaster(watcher: Watcher, kind: str) -> None:
@@ -423,11 +379,7 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             app.state.settings = resolved
             testnet = isinstance(service.venue, DeltaTestnetVenue)
             app.state.testnet_account = TestnetAccount(service.venue.rest, service.state) if testnet else None
-            app.state.live_account = build_live_account(resolved, service)
-            if app.state.live_account is not None:
-                stack.push_async_callback(app.state.live_account.aclose)
-            app.state.alert_channel = "telegram" if isinstance(notifier, TelegramNotifier) else "console"
-            app.state.telegram = await telegram_health(notifier)
+            app.state.alert_channel = "console"
             app.state.desk = None
             stack.push_async_callback(_stop_desk, app)
             live_tasks: list[asyncio.Task[None]] = []
@@ -459,7 +411,6 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
                 asyncio.create_task(ladder.run(speed=speed)),
                 asyncio.create_task(observe_herd(radar, speed=speed)),
                 asyncio.create_task(alerts.run()),
-                *telegram_tasks(notifier, service, ladder),
                 *replay_tasks,
                 *live_tasks,
                 *([asyncio.create_task(keeper.run())] if keeper is not None else []),

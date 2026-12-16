@@ -3,7 +3,6 @@
 - ``GET /kavach/console/status``: venue, where prices come from, alert channel, whether 2FA is set up.
 - ``GET /kavach/market``: the live watchlist (Delta India's public prices, or testnet's).
 - ``GET /kavach/account``: the paper account, or the testnet account read from Delta.
-- ``GET /kavach/account/live``: the trader's real Delta India account, read with a read-only key when one is set.
 - ``POST /kavach/console/check``: the pre-trade check. The gate's decision for an order that is not sent, each control
   with its numbers, a safer order, a hedge, and the live market's warnings, with what-ifs on the key's state.
 - ``GET /kavach/console/impact``: the numbers behind "Impact for Delta" (live refusals, the last crash backtest).
@@ -126,10 +125,8 @@ def create_console_router() -> APIRouter:
             "alerts": {
                 "channel": getattr(state, "alert_channel", "console"),
                 "lang": getattr(settings, "alert_lang", None),
-                "telegram": getattr(state, "telegram", None),  # {ok, bot, error} once Telegram is set up
             },
             "owner_2fa": getattr(settings, "totp_secret", None) is not None,
-            "live_account": getattr(state, "live_account", None) is not None,
             "collar_bps": service.collar_bps,
             "keys": len(service.store.snapshot().principals),
             "products": len(service.store.snapshot().products),
@@ -188,15 +185,6 @@ def create_console_router() -> APIRouter:
         watch = watcher.latest.get(principal) if watcher is not None else None
         market = getattr(request.app.state, "market", None)
         return report(service, result, order, market=market, book=book, watch=watch, what_if=what_if)
-
-    @router.get("/account/live")
-    async def live_account(request: Request) -> dict[str, Any]:
-        live = getattr(request.app.state, "live_account", None)
-        if live is None:
-            reason = "set DELTA_READ_API_KEY and DELTA_READ_API_SECRET (a read-only key)"
-            return {"venue": "delta-india", "available": False, "reason": reason}
-        settings = getattr(request.app.state, "settings", None)
-        return await live.read(float(getattr(settings, "inr_per_usd", 85.0)))
 
     @router.post("/console/order")
     async def place(request: Request) -> JSONResponse:

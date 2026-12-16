@@ -118,9 +118,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     if report.missing_delta_keys:
         print("  DELTA_API_KEY, DELTA_API_SECRET  a testnet trading key")
         print("    (demo.delta.exchange > API Keys, Trading permission, your IP whitelisted)")
-    print("  DELTA_READ_API_KEY, DELTA_READ_API_SECRET  optional: a read-only key on your real Delta India account")
-    print("  TELEGRAM_BOT_TOKEN  optional: alerts on your phone (then: uv run python -m kavach.tools.telegram_setup)")
-    print("  (both optional ones: docs/OPTIONAL_SETUP.md)")
     print("Then check: uv run python -m kavach.tools.check_env, and the keys themselves: kavach.tools.check_keys")
     return 0
 

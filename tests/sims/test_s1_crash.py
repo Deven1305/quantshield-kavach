@@ -2,7 +2,7 @@
 
 import pytest
 
-from kavach.alerts.telegram import ConsoleNotifier
+from kavach.alerts.notify import ConsoleNotifier
 from kavach.sims.scenarios.s1_crash import S1Config, report, run_s1
 from kavach.venue.replay_market import utc
 
