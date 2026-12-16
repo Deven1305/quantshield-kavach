@@ -165,7 +165,7 @@ function Sidebar({ path }: { path: string }) {
           {!state.connected ? <div className="mt-1 text-[0.74rem] font-semibold text-[var(--warning)]">Reconnecting to the server…</div> : null}
           <div className="mt-1.5 flex items-center gap-1.5 text-[0.72rem]">
             <span className="dot" style={{ background: liveAccount?.available ? "var(--good)" : "var(--text-tertiary)" }} />
-            <span className="faint">{liveAccount?.available ? "Your Delta account: read-only" : liveAccount?.error ? `Your Delta account: ${liveAccount.error}` : "Your Delta account: not connected"}</span>
+            <span className="faint">{liveAccount?.available ? "Your Delta account: read-only" : liveAccount?.error ? `Your Delta account: ${liveAccount.error_code ?? liveAccount.error}` : "Your Delta account: not connected"}</span>
           </div>
         </div>
         <KillSwitch />

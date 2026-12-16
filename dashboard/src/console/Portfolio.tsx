@@ -27,8 +27,8 @@ function RealAccount() {
         <b>Your real Delta India account</b>
         <span className="muted">
           {liveAccount.error
-            ? `could not be read (${liveAccount.error}): check the read-only key and that this machine's IP is whitelisted on it.`
-            : "is not connected. Add a read-only key (Read Data permission) as DELTA_READ_API_KEY and DELTA_READ_API_SECRET in .env to see your real balances and positions here."}
+            ? `could not be read (${liveAccount.error_code ?? liveAccount.error}): run uv run python -m kavach.tools.check_keys to see why.`
+            : "is not connected (optional). A read-only key from your real Delta India account shows its balances and positions here: see docs/OPTIONAL_SETUP.md."}
         </span>
       </div>
     );
