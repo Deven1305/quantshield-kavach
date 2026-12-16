@@ -79,7 +79,7 @@ export function System() {
         <Row label="Products priced">{status?.products ?? "–"}</Row>
         <Row label="Price collar">{status?.collar_bps ? `${status.collar_bps / 100}%` : "off"}</Row>
         <Row label="Owner 2FA">{status?.owner_2fa ? <Pill tone="good">set up</Pill> : <Pill tone="warning">not set</Pill>}</Row>
-        <Row label="Alerts">{status?.alerts?.channel === "telegram" ? "Telegram" : "server console"}</Row>
+        <Row label="Alerts">this console</Row>
       </Card>
     </div>
   );

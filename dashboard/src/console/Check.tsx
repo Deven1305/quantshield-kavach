@@ -54,7 +54,7 @@ function Step({ n, title, children, right }: { n: number; title: string; childre
 }
 
 export function Check() {
-  const { keys, state, notify, refresh, liveAccount } = useLive();
+  const { keys, state, notify, refresh } = useLive();
   const modes = useModes();
   const quotes = state.market?.quotes ?? [];
   const venue = VENUES[state.venue ?? ""];
@@ -282,17 +282,6 @@ export function Check() {
                 <span>+25%</span>
               </div>
             </div>
-            {liveAccount?.available ? (
-              <button
-                className="btn btn-sm mt-2 mr-2"
-                onClick={() => {
-                  const real = (liveAccount.positions ?? []).find((p: any) => p.symbol === order.product_symbol);
-                  setWhatIf((w) => ({ ...w, position: String(real?.size ?? 0) }));
-                }}
-              >
-                <Icon name="wallet" size={13} /> Use my real Delta position
-              </button>
-            ) : null}
             {whatIf.position || whatIf.move || whatIf.dayLoss ? (
               <button className="btn btn-sm mt-2" onClick={() => setWhatIf({ position: "", move: 0, dayLoss: "" })}>
                 <Icon name="reset" size={13} /> Back to the live state

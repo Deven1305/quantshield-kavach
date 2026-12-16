@@ -248,7 +248,7 @@ function AlertsStrip() {
       className="col-span-12"
       icon="bell"
       title="Latest alerts"
-      subtitle="What the owner's phone received; every number comes from the event log."
+      subtitle="The latest alerts; every number comes from the event log."
       right={
         <button className="btn btn-sm" onClick={() => go("/app/alerts")}>
           All alerts <Icon name="arrowRight" size={13} />
