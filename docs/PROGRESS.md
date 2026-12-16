@@ -258,8 +258,12 @@ What works, how to run it, and known gaps. Updated at the end of every phase.
   - the console falls back to polling `/kavach/events/poll` when a tunnel buffers the event stream;
   - checked locally behind a proxy that never passes the stream, and with a killed web app (restarted);
   - docs/USER_GUIDE.md explains every page and six journeys.
-- Not checked here (needs your keys or a tunnel tool installed): real testnet orders, reading a real account, and the
-  public link through a real tunnel.
+- Live on Delta testnet with the team's own key (16 Dec):
+  - an order through the console was accepted (2182276392) and cancelled;
+  - the pre-trade check gave the right decision, safer order and hedge on live testnet data;
+  - the public link worked through Tailscale Funnel.
+- The dead man's switch never armed before PR #20 (`bad_schema`). After it, Delta cancelled a resting order 12 s after KAVACH stopped (`cancelled_due_to_deadman_switch_trigger`).
+- Not checked here: reading a real Delta India account (needs its read-only key), and Telegram alerts (need a bot token).
 
 ## How to run
 
