@@ -5,6 +5,7 @@ from decimal import Decimal
 import httpx
 import respx
 
+from kavach.delta.models import CANCEL_EVERY_KIND
 from kavach.delta.rest import DeltaRest
 from kavach.sims.catalog import BTCUSD, default_catalog
 from kavach.venue.delta_testnet import DeltaTestnetVenue
@@ -36,6 +37,8 @@ async def test_dry_run_cancel_all_batch_tickers_and_unknown_routes():
     )
     assert len(batch.result) == 3
     assert (await venue.forward("DELETE", "/v2/orders/all", body={})).ok
+    assert len((await venue.forward("GET", "/v2/orders")).result) == 3  # no flag set: Delta cancels nothing
+    assert (await venue.forward("DELETE", "/v2/orders/all", body=CANCEL_EVERY_KIND)).ok
     assert (await venue.forward("GET", "/v2/orders")).result == []
     assert (await venue.forward("GET", "/v2/tickers/BTCUSD")).result["mark_price"] == "60000"
     assert (await venue.forward("GET", "/v2/nowhere")).status_code == 404

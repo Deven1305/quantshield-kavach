@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from kavach.delta.models import Product
+from kavach.delta.models import Product, cancel_all_covers
 from kavach.venue.base import VenueReply
 
 
@@ -128,7 +128,8 @@ class DryRunVenue:
             return _ok(order)
         if verb == "DELETE" and path == "/v2/orders/all":
             for order in self._open(data.get("product_id")):
-                order["state"] = "cancelled"
+                if cancel_all_covers(order, dict(data)):  # as Delta: no flag set, nothing cancelled
+                    order["state"] = "cancelled"
             return VenueReply(200, {"success": True})
         if verb == "GET" and path == "/v2/orders":
             return _ok(self._open(None))

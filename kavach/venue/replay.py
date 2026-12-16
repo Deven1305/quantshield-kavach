@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from kavach.delta.models import CALL, PERPETUAL, PUT, Product
+from kavach.delta.models import CALL, PERPETUAL, PUT, Product, cancel_all_covers
 from kavach.venue.base import VenueReply
 from kavach.venue.dryrun import product_json
 from kavach.venue.replay_market import ReplayMarket
@@ -326,15 +326,15 @@ class ReplayVenue:
         return out
 
     def _cancel_all(self, data: Mapping[str, Any]) -> VenueReply:
+        """As Delta: only the kinds whose flag is true go; with no flag set nothing does, though the reply is 200."""
         types = {s.strip() for s in str(data.get("contract_types") or "").split(",") if s.strip()}
-        keep_reduce_only = data.get("cancel_reduce_only_orders") is False
         for order_id, order in list(self.open_orders.items()):
             product = self._by_symbol[order["product_symbol"]]
             if data.get("product_id") is not None and int(data["product_id"]) != product.id:
                 continue
             if types and product.contract_type not in types:
                 continue
-            if keep_reduce_only and order["reduce_only"]:
+            if not cancel_all_covers(order, dict(data)):
                 continue
             del self.open_orders[order_id]
         return VenueReply(200, {"success": True})
