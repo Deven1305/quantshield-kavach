@@ -30,8 +30,7 @@ def _num(value: Any) -> float | None:
 
 
 class TestnetAccount:
-    """Delta's view of an account, read at most every ``every`` seconds: the testnet account KAVACH trades on, or (with
-    ``name="delta-india"`` and a read-only client) the trader's real Delta India account, which it only reads."""
+    """Delta's view of the testnet account KAVACH trades on, read at most every ``every`` seconds."""
 
     __test__ = False  # not a pytest class
 
@@ -113,7 +112,6 @@ class TestnetAccount:
         return {
             "venue": self.name,
             "available": True,
-            "read_only": self.name == "delta-india",
             "currency": "USD",
             "inr_per_usd": inr_per_usd,
             "wallets": wallets,

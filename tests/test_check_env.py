@@ -9,8 +9,6 @@ FAKE = {
     "DELTA_API_KEY": "fake-key-A1b2",
     "DELTA_API_SECRET": "fake-secret-C3d4",
     "KAVACH_CLIENT_KEYS": "riya-7f2a:fake-token-E5f6",
-    "TELEGRAM_BOT_TOKEN": "fake-telegram-G7h8",
-    "TELEGRAM_CHAT_ID": "424242",
     "TOTP_SECRET": "fake-totp-I9j0",
     "KAVACH_ADMIN_TOKEN": "fake-admin-K1l2",
 }
@@ -61,13 +59,12 @@ def test_template_placeholders_are_not_ready(monkeypatch, capsys):
     assert "change-me-1" not in out
 
 
-def test_paper_needs_no_delta_key_and_telegram_is_optional(monkeypatch, capsys):
-    local = {k: v for k, v in FAKE.items() if not k.startswith(("DELTA_", "TELEGRAM_"))}
+def test_paper_needs_no_delta_key(monkeypatch, capsys):
+    local = {k: v for k, v in FAKE.items() if not k.startswith("DELTA_")}
     code, out = run(monkeypatch, capsys, KAVACH_VENUE="paper", **local)
     assert code == 0 and "result        ready" in out
     assert "KAVACH_VENUE=paper (a simulated account filled on Delta India's live prices)" in out
     assert line("DELTA_API_KEY", "missing (not needed for KAVACH_VENUE=paper)") in out
-    assert line("TELEGRAM_BOT_TOKEN", "missing (optional)") in out
 
 
 def test_testnet_needs_the_delta_key(monkeypatch, capsys):

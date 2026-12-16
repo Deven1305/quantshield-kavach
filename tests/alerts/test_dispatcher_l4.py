@@ -3,7 +3,7 @@
 from decimal import Decimal
 
 from kavach.alerts.dispatcher import AlertDispatcher
-from kavach.alerts.telegram import ConsoleNotifier
+from kavach.alerts.notify import ConsoleNotifier
 from kavach.gateway.approvals import ApprovalBook
 from kavach.gateway.bus import Event, EventBus
 from kavach.gateway.decision import DecisionEngine

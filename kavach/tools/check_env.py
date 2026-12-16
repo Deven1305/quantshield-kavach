@@ -20,8 +20,8 @@ from kavach.config import Settings
 REQUIRED_PACKAGES = ("cedarpy", "fastapi", "httpx", "websockets", "duckdb")
 OPTIONAL_PACKAGES = ("toto-models",)
 
-# What KAVACH cannot run without. URL variables have safe testnet defaults, so they show as "default". Telegram is
-# optional (without it, alerts show on the console), and the testnet key only matters for venues that trade on Delta.
+# What KAVACH cannot run without. URL variables have safe testnet defaults, so they show as "default". The testnet key
+# only matters for venues that trade on Delta.
 REQUIRED_VARIABLES = (
     "delta_env",
     "delta_base_url",
@@ -42,11 +42,6 @@ VENUE_HINTS = {
     "replay": "the offline crash replay",
 }
 OPTIONAL_VARIABLES = (
-    "delta_read_api_key",
-    "delta_read_api_secret",
-    "delta_read_base_url",
-    "telegram_bot_token",
-    "telegram_chat_id",
     "delta_api_key_b",
     "delta_api_secret_b",
     "public_data_base_url",

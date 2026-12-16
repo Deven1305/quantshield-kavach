@@ -118,37 +118,3 @@ def test_websocket_auth_signs_get_timestamp_live():
 def test_websocket_auth_refuses_production_socket():
     with pytest.raises(ProductionSigningRefused):
         websocket_auth_message(ws_url="wss://socket.india.delta.exchange", api_key="k", api_secret=SECRET)
-
-
-READ_HOST = "https://api.india.delta.exchange"
-
-
-def test_a_read_only_client_may_sign_a_get_to_delta_india():
-    signed = sign("GET", "/v2/wallet/balances", base_url=READ_HOST, api_key="k", api_secret=SECRET,
-                  read_only_production=True)  # fmt: skip
-    assert signed.headers["api-key"] == "k" and len(signed.headers["signature"]) == 64
-
-
-@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH"])
-def test_production_refuses_every_write_even_for_a_read_only_client(method):
-    with pytest.raises(ProductionSigningRefused):
-        sign(method, "/v2/orders", base_url=READ_HOST, api_key="k", api_secret=SECRET, read_only_production=True)
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "https://api.delta.exchange",  # Delta Global: a different exchange
-        "https://api.india.delta.exchange.evil.example",
-        "https://socket.india.delta.exchange",
-        "https://example.com",
-    ],
-)
-def test_the_read_exception_covers_delta_india_only(url):
-    with pytest.raises(ProductionSigningRefused):
-        sign("GET", "/v2/wallet/balances", base_url=url, api_key="k", api_secret=SECRET, read_only_production=True)
-
-
-def test_without_the_read_only_flag_production_stays_refused():
-    with pytest.raises(ProductionSigningRefused):
-        sign("GET", "/v2/wallet/balances", base_url=READ_HOST, api_key="k", api_secret=SECRET)

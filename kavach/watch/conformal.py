@@ -12,7 +12,8 @@ the p-value is a weighted rank of the new score among past scores, ``sum_j w_j [
 one weight per recency position. After each score the weights take AdamW steps on the exact 1-Wasserstein distance
 between the last ``batch`` scores' weighted ranks and Uniform(0, 1), then are projected back onto
 {0 <= w <= 1, sum(w) >= ceil(1/alpha - 1)}. Alarm when p < alpha. Our assumptions and the reference's quirks that we
-keep (two optimiser steps per update, AdamW weight decay 0.01, the proximity prior) are recorded in docs/DECISIONS.md.
+keep (two optimiser steps per update, AdamW weight decay 0.01, the proximity prior) are the ones the calibration run
+(kavach.tools.calibration) checks.
 
 ``ACI`` (Gibbs and Candes 2021): an unweighted conformal p-value over a sliding window, alarm when p < alpha_t, then
 alpha_t += gamma (alpha - alarm), so the long-run alarm rate converges to alpha without exchangeability.
