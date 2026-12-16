@@ -20,7 +20,7 @@ gateway, after Delta's own signature check, so no secret would be shared.
                                                    \--> ladder --> actions/engine --------+ (sets lane_mode,
                                                                    |   cancel-all, flatten via Delta APIs,
                                                                    |   heartbeat fail-safe)
-                                                                   +--> alerts (Telegram, dashboard) + herd radar
+                                                                   +--> alerts (console) + herd radar  
   every decision/event --> DuckDB + in-process bus --> SSE /kavach/events --> dashboard
 ```
 
@@ -39,7 +39,7 @@ gateway, after Delta's own signature check, so no secret would be shared.
 | `kavach/actions/` | lane-mode changes, cancel-all, banded and sliced reduce_only flatten, Delta heartbeat |
 | `kavach/marketplace/` | mandate learning and the copy-engine simulator (principal = Strategy) |
 | `kavach/herd/` | trip patterns, cosine matching against look-alike keys, early warnings |
-| `kavach/alerts/` | Jinja templates (en, hi, hinglish), Telegram delivery, TOTP approvals |
+| `kavach/alerts/` | Jinja templates (en, hi, hinglish), console delivery, TOTP approvals |
 | `kavach/agent/` | MCP server with Delta-like tool names routed through the gateway, fake news tool, scripted agent |
 | `kavach/sims/` | bots (strangle, grid, normal fleet), scenarios s1/s2/s3, data fetchers |
 | `kavach/tools/` | operator scripts such as `check_env` |
@@ -107,8 +107,7 @@ overshoots and grows the delta the other way does not; a new short put does not.
     `GET /kavach/desk`, `POST /kavach/desk/start`, `/stop` and `/mistake` (the sample desk on live prices),
     `POST /kavach/console/check` (the pre-trade check: the gate's decision for an order that is not sent, each control
     with its numbers, a safer order, a hedge, the live market's warnings, what-ifs), `GET /kavach/console/impact`,
-    `GET /kavach/market/options` (the live BTC option chain), `GET /kavach/account/live` (the trader's real Delta
-    India account, read with a read-only key).
+    `GET /kavach/market/options` (the live BTC option chain).
 - Bus topics on `/kavach/events`: `decision` (with `limit_price`, `price_dev_bps`, `collar_bps`), `state`, `metrics`,
   `market` (every 2 s), `watch`, `ladder`, `action`, `alert`, `approval`, `herd`, `mandate`, `scenario`.
 - Venues (`KAVACH_VENUE`): `testnet` (signed, Delta India testnet), `paper` (a simulated account filled on Delta India's
@@ -119,6 +118,6 @@ overshoots and grows the delta the other way does not; a new short put does not.
 ## Real versus modelled
 
 - **Real:** Delta testnet orders and order ids; Cedar decisions and their timings; WebSocket state; the Delta heartbeat;
-  Telegram alerts; MCP tool calls; Delta's historical candles for 10 to 11 Oct 2025.
+  alerts; MCP tool calls; Delta's historical candles for 10 to 11 Oct 2025.
 - **Modelled:** fills and slippage in the crash replay; option prices (Black-76 with a scripted IV path); the demo trader
   and her balances; the 50-key fleet; the Marketplace copy engine; the INR conversion rate if Delta does not expose one.
