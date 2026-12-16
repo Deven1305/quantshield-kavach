@@ -12,6 +12,14 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+# Delta's DELETE /v2/orders/all cancels only the kinds whose flag is true: with none set it answers 200 and cancels
+# nothing (checked on testnet, 16 Dec 2026). KAVACH's own callers always say what to cancel.
+CANCEL_EVERY_KIND: dict[str, bool] = {
+    "cancel_limit_orders": True,
+    "cancel_stop_orders": True,
+    "cancel_reduce_only_orders": True,
+}
+
 PERPETUAL = "perpetual_futures"
 FUTURES = "futures"
 CALL = "call_options"
@@ -186,3 +194,13 @@ def round_to_tick(product: Product, price: Decimal | float | str, side: str | No
     rounding = {"buy": ROUND_DOWN, "sell": ROUND_UP}.get(side or "", ROUND_HALF_UP)
     ticks = (Decimal(str(price)) / product.tick_size).to_integral_value(rounding=rounding)
     return format((ticks * product.tick_size).normalize(), "f")
+
+
+def cancel_all_covers(order: dict[str, Any], request: dict[str, Any]) -> bool:
+    """Whether a cancel-all request reaches this open order, as Delta decides it: each kind of order goes only when its
+    flag is true. The simulated venues use this, so a caller that forgets the flags fails in tests, as on Delta."""
+    if order.get("reduce_only"):
+        return request.get("cancel_reduce_only_orders") is True
+    if order.get("stop_order_type"):
+        return request.get("cancel_stop_orders") is True
+    return request.get("cancel_limit_orders") is True
