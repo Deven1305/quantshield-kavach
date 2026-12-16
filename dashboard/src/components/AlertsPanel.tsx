@@ -15,7 +15,7 @@ const KIND: Record<string, string> = {
   herd: "herd warning",
 };
 
-/** The owner's phone: every alert as it was sent (Telegram when configured), its numbers taken from the event log. */
+/** Every alert as KAVACH raised it, its numbers taken from the event log. */
 export const AlertsPanel = memo(function AlertsPanel({ alerts }: { alerts: Row[] }) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -26,7 +26,7 @@ export const AlertsPanel = memo(function AlertsPanel({ alerts }: { alerts: Row[]
     <Card
       icon="bell"
       title="Owner alerts"
-      subtitle="What reaches the owner's phone, in English, Hindi or Hinglish. Every number comes from the event log."
+      subtitle="Every alert, in English, Hindi or Hinglish. Every number comes from the event log."
       right={channel ? <span className="faint text-xs font-semibold uppercase">via {channel}</span> : null}
     >
       <div className="mx-auto w-full max-w-[460px] rounded-[26px] border-[5px] border-[#1b2440] bg-[#0a1020] shadow-[0_18px_40px_rgba(0,0,0,0.45)]">

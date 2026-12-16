@@ -46,7 +46,7 @@ export const TITLES: Record<string, { title: string; subtitle: string }> = {
   "/app/markets": { title: "Markets", subtitle: "Live prices from Delta Exchange India." },
   "/app/bots": { title: "Bots & keys", subtitle: "Every API key and strategy, its lane, and how it is behaving now." },
   "/app/guardrails": { title: "Guardrails", subtitle: "The checks every order passes, and each key's limits." },
-  "/app/alerts": { title: "Alerts & approvals", subtitle: "What reached your phone, and what waits for your 2FA." },
+  "/app/alerts": { title: "Alerts & approvals", subtitle: "Every alert KAVACH raised, and what waits for your 2FA." },
   "/app/simulations": { title: "Crash replays", subtitle: "Replay real incidents against KAVACH, offline and deterministic." },
   "/app/system": { title: "System health", subtitle: "Venue, prices, latency and the exchange connection." },
 };
@@ -123,7 +123,7 @@ function KillSwitch() {
 }
 
 function Sidebar({ path }: { path: string }) {
-  const { state, approvals, keys, liveAccount } = useLive();
+  const { state, approvals, keys } = useLive();
   const modes = useModes();
   const restricted = keys.filter((k) => (modes[k.id] ?? "NORMAL") !== "NORMAL").length;
   const pending = approvals.filter((a) => a.status === "pending").length;
@@ -163,13 +163,6 @@ function Sidebar({ path }: { path: string }) {
           </div>
           <div className="faint mt-0.5 text-[0.74rem] leading-snug">{venue.detail}</div>
           {!state.connected ? <div className="mt-1 text-[0.74rem] font-semibold text-[var(--warning)]">Reconnecting to the server…</div> : null}
-          {liveAccount?.available || liveAccount?.error ? (
-            /* only once a read-only key is set up: an optional add-on that is off says nothing */
-            <div className="mt-1.5 flex items-center gap-1.5 text-[0.72rem]">
-              <span className="dot" style={{ background: liveAccount.available ? "var(--good)" : "var(--critical)" }} />
-              <span className="faint">{liveAccount.available ? "Your Delta account: read-only" : `Your Delta account: ${liveAccount.error_code ?? liveAccount.error}`}</span>
-            </div>
-          ) : null}
         </div>
         <KillSwitch />
       </div>

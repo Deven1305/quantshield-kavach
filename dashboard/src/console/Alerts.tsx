@@ -1,4 +1,4 @@
-// What reached the owner's phone, the actions waiting for 2FA, and the alert channel.
+// Every alert KAVACH raised, and the actions waiting for the owner's 2FA.
 import { ist, postJSON } from "../api";
 import { AlertsPanel } from "../components/AlertsPanel";
 import { CodeAction } from "../components/CodeAction";
@@ -11,9 +11,6 @@ import { ACTIONS } from "./bits";
 export function Alerts() {
   const { state, approvals, status, refresh } = useLive();
   const pending = approvals.filter((a) => a.status === "pending");
-  const channel = status?.alerts?.channel ?? "console";
-  const telegram = status?.alerts?.telegram as { ok?: boolean; bot?: string; error?: string } | null | undefined;
-  const telegramOk = channel === "telegram" && telegram?.ok !== false;
   return (
     <div className="grid grid-cols-12 gap-4">
       <div className="col-span-12 flex flex-col gap-4 xl:col-span-7">
@@ -108,28 +105,20 @@ export function Alerts() {
         <Card icon="news" title="Alert channel" subtitle="Where KAVACH sends alerts.">
           <div className="flex items-center gap-3">
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-[var(--surface-3)] text-[var(--brand)]">
-              <Icon name={channel === "telegram" ? "news" : "terminal"} size={19} />
+              <Icon name="terminal" size={19} />
             </span>
             <div>
-              <div className="font-bold">{channel === "telegram" ? `Telegram${telegram?.bot ? ` · ${telegram.bot}` : ""}` : "This console"}</div>
+              <div className="font-bold">This console</div>
               <div className="faint text-[0.8rem]">Language: {status?.alerts?.lang ?? "–"}</div>
             </div>
-            <Pill tone={telegramOk ? "good" : channel === "telegram" ? "critical" : "neutral"} icon={telegramOk ? "check" : "alert"}>
-              {telegramOk ? "connected" : channel === "telegram" ? "not answering" : "Telegram off"}
+            <Pill tone="good" icon="check">
+              live
             </Pill>
           </div>
-          {channel === "telegram" && !telegramOk ? (
-            <p className="muted mt-3 text-[0.82rem] leading-relaxed">
-              Telegram is set up but {telegram?.error ?? "did not answer"}. Alerts still show here. Check with{" "}
-              <code>uv run python -m kavach.tools.check_keys</code>.
-            </p>
-          ) : null}
-          {channel !== "telegram" ? (
-            <p className="muted mt-3 text-[0.82rem] leading-relaxed">
-              Every alert shows here. To get them on a phone too, with buttons that resume a key with your 2FA code,
-              add a Telegram bot: see docs/OPTIONAL_SETUP.md.
-            </p>
-          ) : null}
+          <p className="muted mt-3 text-[0.82rem] leading-relaxed">
+            Every alert shows here the moment KAVACH raises it, with the numbers that caused it. A paused key comes back
+            only with the owner's 2FA code.
+          </p>
         </Card>
       </div>
     </div>
