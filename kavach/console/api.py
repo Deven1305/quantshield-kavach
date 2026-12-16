@@ -126,6 +126,7 @@ def create_console_router() -> APIRouter:
             "alerts": {
                 "channel": getattr(state, "alert_channel", "console"),
                 "lang": getattr(settings, "alert_lang", None),
+                "telegram": getattr(state, "telegram", None),  # {ok, bot, error} once Telegram is set up
             },
             "owner_2fa": getattr(settings, "totp_secret", None) is not None,
             "live_account": getattr(state, "live_account", None) is not None,

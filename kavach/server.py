@@ -283,6 +283,16 @@ def build_notifier(settings: Settings) -> ConsoleNotifier | TelegramNotifier:
     return ConsoleNotifier()
 
 
+async def telegram_health(notifier: ConsoleNotifier | TelegramNotifier) -> dict[str, Any] | None:
+    """Whether Telegram answers, checked once at start, so the console and the launcher can say so plainly."""
+    if not isinstance(notifier, TelegramNotifier):
+        return None
+    try:
+        return await asyncio.wait_for(notifier.check(), timeout=8)
+    except TimeoutError:
+        return {"ok": False, "error": "Telegram did not answer within 8 s"}
+
+
 def telegram_tasks(
     notifier: ConsoleNotifier | TelegramNotifier, service: GatewayService, ladder: LadderRunner
 ) -> list[asyncio.Task[None]]:
@@ -417,6 +427,7 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             if app.state.live_account is not None:
                 stack.push_async_callback(app.state.live_account.aclose)
             app.state.alert_channel = "telegram" if isinstance(notifier, TelegramNotifier) else "console"
+            app.state.telegram = await telegram_health(notifier)
             app.state.desk = None
             stack.push_async_callback(_stop_desk, app)
             live_tasks: list[asyncio.Task[None]] = []

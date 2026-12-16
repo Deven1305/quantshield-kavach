@@ -70,7 +70,8 @@ class TestnetAccount:
                 rest.get_wallet_balances(), rest.get_margined_positions(), rest.get_open_orders(), rest.get_fills()
             )
         except Exception as exc:  # shown on the console; the gate is not affected
-            return {"venue": self.name, "available": False, "error": type(exc).__name__}
+            code = getattr(exc, "code", None)  # Delta's own code, such as ip_not_whitelisted_for_api_key
+            return {"venue": self.name, "available": False, "error": type(exc).__name__, "error_code": code}
         marks, owner = self._state.market_view(), self._state.owner_of
         rows = []
         for item in rest.result(positions) or []:

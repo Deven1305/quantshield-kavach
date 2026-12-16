@@ -62,7 +62,20 @@ async def test_a_failed_read_is_shown_not_raised():
     rest = FakeRest()
     rest.fail = True
     view = await TestnetAccount(rest, StateCache(), clock=Clock()).read(85.0)
-    assert view == {"venue": "delta-testnet", "available": False, "error": "TimeoutError"}
+    assert view == {"venue": "delta-testnet", "available": False, "error": "TimeoutError", "error_code": None}
+
+
+async def test_a_refused_read_names_delta_s_own_code():
+    from kavach.delta.errors import DeltaIPNotWhitelisted
+
+    class Refused(FakeRest):
+        async def get_wallet_balances(self):
+            raise DeltaIPNotWhitelisted(
+                "GET /v2/wallet/balances failed: HTTP 401", code="ip_not_whitelisted_for_api_key"
+            )
+
+    view = await TestnetAccount(Refused(), StateCache(), clock=Clock(), name="delta-india").read(85.0)
+    assert view["available"] is False and view["error_code"] == "ip_not_whitelisted_for_api_key"
 
 
 class FillsRest(FakeRest):
