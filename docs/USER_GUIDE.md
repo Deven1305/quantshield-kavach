@@ -1,7 +1,8 @@
 # Using KAVACH: a guide to the app
 
 This guide explains what KAVACH is, what every part of the console does, and how to use it, step by step. To run
-it, see the [README](../README.md); to share it as a live link, see [HOSTING.md](HOSTING.md).
+it, see the [README](../README.md); to share it as a live link, see [HOSTING.md](HOSTING.md); for the two optional
+add-ons (your real Delta account, read-only, and Telegram alerts), see [OPTIONAL_SETUP.md](OPTIONAL_SETUP.md).
 
 ## 1. What KAVACH is
 

@@ -61,10 +61,10 @@ one command serves everything from this laptop and opens a tunnel: `uv run pytho
 |---|---|---|
 | `DELTA_API_KEY`, `DELTA_API_SECRET` | demo.delta.exchange → API Keys (Trading, your IP whitelisted) | real testnet orders (`KAVACH_VENUE=testnet`) |
 | `DELTA_READ_API_KEY`, `DELTA_READ_API_SECRET` | delta.exchange → API Keys (**Read Data only**, IP whitelisted) | your real account in the console (optional) |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | @BotFather on Telegram | alerts on your phone (optional) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | @BotFather on Telegram, then `kavach.tools.telegram_setup` fills the chat id | alerts on your phone (optional) |
 | everything else | `setup_env` fills it | |
 
-With no Delta key at all, `KAVACH_VENUE=paper` trades a simulated account on Delta India's live prices.
+With no Delta key at all, `KAVACH_VENUE=paper` trades a simulated account on Delta India's live prices. `uv run python -m kavach.tools.check_keys` checks every key against Delta and Telegram; the two optional ones are explained in [docs/OPTIONAL_SETUP.md](docs/OPTIONAL_SETUP.md).
 
 ## How it works
 
