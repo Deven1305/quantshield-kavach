@@ -19,7 +19,8 @@ function Money({ value, rate, sign = false }: { value: number | null | undefined
 /** The trader's real Delta India account, read with a read-only key: KAVACH never trades on it. */
 function RealAccount() {
   const { liveAccount } = useLive();
-  if (!liveAccount) return null;
+  // an optional add-on: nothing shows until a read-only key is set up (then its data, or why it could not be read)
+  if (!liveAccount || (!liveAccount.available && !liveAccount.error)) return null;
   if (!liveAccount.available) {
     return (
       <div className="result flex flex-wrap items-center gap-2 text-[0.84rem]">

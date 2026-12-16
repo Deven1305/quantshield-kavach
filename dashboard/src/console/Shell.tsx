@@ -163,10 +163,13 @@ function Sidebar({ path }: { path: string }) {
           </div>
           <div className="faint mt-0.5 text-[0.74rem] leading-snug">{venue.detail}</div>
           {!state.connected ? <div className="mt-1 text-[0.74rem] font-semibold text-[var(--warning)]">Reconnecting to the server…</div> : null}
-          <div className="mt-1.5 flex items-center gap-1.5 text-[0.72rem]">
-            <span className="dot" style={{ background: liveAccount?.available ? "var(--good)" : "var(--text-tertiary)" }} />
-            <span className="faint">{liveAccount?.available ? "Your Delta account: read-only" : liveAccount?.error ? `Your Delta account: ${liveAccount.error_code ?? liveAccount.error}` : "Your Delta account: not connected"}</span>
-          </div>
+          {liveAccount?.available || liveAccount?.error ? (
+            /* only once a read-only key is set up: an optional add-on that is off says nothing */
+            <div className="mt-1.5 flex items-center gap-1.5 text-[0.72rem]">
+              <span className="dot" style={{ background: liveAccount.available ? "var(--good)" : "var(--critical)" }} />
+              <span className="faint">{liveAccount.available ? "Your Delta account: read-only" : `Your Delta account: ${liveAccount.error_code ?? liveAccount.error}`}</span>
+            </div>
+          ) : null}
         </div>
         <KillSwitch />
       </div>
