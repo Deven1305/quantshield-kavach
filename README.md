@@ -1,102 +1,147 @@
 # KAVACH: pre-trade safety for automated trading on Delta Exchange India
 
-**KAVACH stops a runaway bot before the exchange sees its order.** It sits between trading bots and Delta. Every order
-is checked in about a millisecond against limits learned from how that bot normally trades. Out-of-line orders are
-refused with a plain reason and a safer order the trader can send instead. A hedge is offered when exposure runs high,
-and a key is paused when its behaviour turns.
+**KAVACH stops a runaway bot before the exchange sees its order.** It sits between automated traders and Delta
+Exchange India. It checks every order in about a millisecond against a lane: limits learned from how that bot, AI
+agent or Marketplace strategy normally trades. An out-of-line order is refused with a plain reason and a safer order
+the trader can send instead. When behaviour turns, a safety ladder alerts, throttles, allows only risk-reducing
+orders or flattens, and a paused key comes back only with the owner's 2FA.
 
-Team QuantShield (Deven Mahajan, Shubham Chavan, Akshat Kumar, Dhruv Kothari) · Delta Exchange × Techfest 2026.
+**Live prototype: https://kavach.tail51db02.ts.net**. It runs on Delta India testnet with live prices and places real
+orders that get real order IDs (test funds).
 
-## Try it
+Team QuantShield: Deven Mahajan (lead), Shubham Chavan, Akshat Kumar, Dhruv Kothari. Delta Exchange × Techfest, IIT
+Bombay: the Algo Trading Innovation Challenge (APIs and Algo Marketplace).
 
-Open **https://kavach.tail51db02.ts.net** (served from our laptop while judging runs), then **Check an order**
-(the first page):
-1. **What the trader does.** Pick a bot's key, a perpetual or any live BTC option, a side, a size and a price.
-2. **Change the situation.** Set a position, a loss so far today, or a market move from −25% to +25%. Or use your real
-   Delta position.
-3. **What KAVACH sees.** Delta's live quote, the order-book depth for this size, the key's net delta and day P&L, and
-   the drift model.
-4. **The decision, and why.** Every check with its numbers, plus market warnings: a wide spread, a thin book, a fast
-   market, an option off its smile.
-5. **The action.** Send the order, place the **safer order** (resized or repriced, and re-checked by the gate), or
-   **hedge now**.
+![Check an order: a fat-finger order refused, with the safer order ready to send](docs/images/check-an-order.png)
 
-Every input change re-runs the real check. Nothing is scripted. The presets (fat finger, price typo, near the cap,
-crash) only fill in inputs.
+## The problem
 
-Also try:
-- **Bots & keys → Start desk.** A bot trades live prices through KAVACH; its buttons make five classic bot mistakes,
-  and 2FA resumes a paused key.
-- **Impact for Delta.** What KAVACH measured, and the crash backtest.
-- **Crash replays.** 10 October 2025 on Delta's real prices.
+Bots, TradingView alerts, AI agents on Delta's MCP server and Algo Marketplace copies all reach Delta's matching engine
+through the same pre-trade checks: signature, IP whitelist, rate quota and margin. Those checks are the same for
+everyone. None of them knows what is *normal* for a given key or strategy. So these go through, and margin and
+liquidation act only after the loss:
 
-## What is real
+- a fat finger;
+- a retry loop that resends a hedge;
+- a leaked key;
+- a prompt-injected agent;
+- a strategy that jumps from 3x to 20x.
 
-| Real | Modelled |
+## What KAVACH does
+
+| Step | What happens |
 |---|---|
-| Delta India's live prices, order books and option chain (public API) | Fills in paper mode, if no testnet key is set |
-| Orders placed, cancelled and refused on **Delta's testnet** with our API key (real order ids, test money) | Option prices inside the crash backtest (Black-76 on the real BTC price) |
-| Your real Delta India account, **read-only**: balances, positions, orders, fills | The AI-agent and Marketplace incidents |
-| Delta's real BTC candles for the 10 Oct 2025 crash backtest | |
+| **Learn** | A shadow week turns each key's real orders into a **lane**: its markets, size, leverage, pace, hours and exposure. The owner approves the lane with 2FA. Each Marketplace strategy gets a **mandate** the same way. |
+| **Lock** | The lane compiles to a **Cedar** policy. Every order is checked against it and against a live risk state (position, net delta, day P&L) fed by Delta's private WebSocket. **No model sits in the order path.** If the check cannot decide, new risk is refused and exits pass. |
+| **Watch** | Beside the stream, a forecast of each key's behaviour (Toto 2, or EWMA as a fallback) and conformal p-values (W1-ACAS) raise an alarm only within a false-alarm budget the owner picks. |
+| **Act** | A safety ladder: L1 alert, L2 throttle, L3 risk-reducing only, L4 flatten (opt-in). A frozen key needs the owner's 2FA, and so does close-all. Delta's own dead man's switch backs it up: if KAVACH stops, Delta cancels the open orders. |
+| **Explain** | Every refusal returns HTTP 403 with reason codes and the numbers behind each check. Alerts come in English, Hindi or Hinglish, and every number in them comes from the event log. |
 
-KAVACH never places a real-money order. Orders are signed only for Delta's testnet; on real Delta India it only reads,
-with a read-only key (enforced in code and covered by tests).
+A bot changes one base URL and sends one `kavach-key` header. KAVACH speaks Delta's own REST API, so nothing else
+in the bot changes.
 
-## Run it (Windows PowerShell)
+## What is real (measured on this build)
 
-You need Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node 20.19 or newer.
+| Claim | Evidence |
+|---|---|
+| Orders reach **Delta India testnet** through KAVACH | Allowed orders return Delta's real order IDs (for example `2182377367`, sent from Check an order). Refused ones never leave KAVACH. |
+| Exchange-side backstop | KAVACH arms Delta's dead man's switch. We stopped KAVACH with an order resting, and Delta cancelled it 12 s later (`cancelled_due_to_deadman_switch_trigger`, order `2182312339`). |
+| Under a millisecond per order | Median time KAVACH adds is under 1 ms (Cedar alone about 0.3 ms on a quiet laptop; p99 under 2.5 ms even while the demo was being screen-recorded). Delta testnet's own round trip measured 274 ms. |
+| The 10 Oct 2025 crash, on Delta's real BTC prices | The same short-strangle bot without KAVACH is liquidated and loses **₹71,811**. With KAVACH it stops at its owner's cap and loses **₹16,478**. All **31** duplicate hedges of its retry storm are refused. |
+| Engineering | 565 tests (signing, gate, ladder, venues, scenarios). CI runs lint, tests and the console build on every push. Signing refuses every production host, and a test proves it. |
+
+Modelled, and labelled as such in the app: the option prices inside the crash backtest (Black-76 on the real BTC
+price), the AI-agent and Marketplace incidents, and the people in the stories.
+
+## The prototype
+
+| | |
+|---|---|
+| ![Overview](docs/images/overview.png) **Overview:** live order flow on testnet, each order checked before it reaches Delta. | ![Bots and keys](docs/images/bots-and-keys.png) **Bots & keys:** each key's lane, and a sample desk that makes five classic bot mistakes. |
+| ![Decision](docs/images/decision.png) **Order activity:** every decision, with the numbers behind each check. | ![Crash replay](docs/images/crash-replay.png) **Crash replays:** 10 Oct 2025, the AI-agent attack and a Marketplace strategy that breaks its mandate. |
+| ![Guardrails](docs/images/guardrails.png) **Guardrails:** each control mapped to FIA, MiFID II, SEC 15c3-5 and SEBI's retail algo rules. | ![Impact for Delta](docs/images/impact.png) **Impact for Delta:** refusals priced at Delta's marks, plus the backtest. |
+
+Try it on the live link: **Check an order** → press **Fat finger**, **Price typo**, **Near the cap** or **Crash**,
+and watch the decision change. Then go to **Bots & keys** → **Start desk** and press a mistake button.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph clients["Automated traders"]
+        bot["Python bot / webhook"]
+        agent["AI agent<br/>(MCP tools)"]
+        copy["Marketplace<br/>copy engine"]
+    end
+    subgraph kavach["KAVACH: one Python process"]
+        gate["Gateway<br/>Delta-compatible REST"]
+        cedar{"Cedar check<br/>lane per key"}
+        state[("Risk state<br/>positions, delta, day P&L")]
+        watch["Drift watch<br/>forecast + p-values"]
+        ladder["Safety ladder<br/>L1 to L4, 2FA"]
+        log[("DuckDB<br/>decisions, events")]
+    end
+    delta[("Delta India<br/>testnet")]
+    console["Console<br/>React + Vite"]
+    bot & agent & copy --> gate --> cedar
+    cedar -- allowed: signed order --> delta
+    cedar -- refused: 403 + reasons --> gate
+    delta -- private WebSocket --> state --> cedar
+    state --> watch --> ladder --> cedar
+    cedar --> log --> console
+    ladder -. cancel-all, reduce-only, heartbeat .-> delta
+```
+
+More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [user guide](docs/USER_GUIDE.md).
+
+## Run it (Windows PowerShell; the commands are the same on macOS and Linux)
+
+You need Python 3.12 with [uv](https://docs.astral.sh/uv/), and Node 20.19 or newer.
+
 ```powershell
 uv sync
-uv run python -m kavach.tools.setup_env    # creates .env and fills the admin token, bot tokens and 2FA secret
-uv run python -m kavach.tools.owner_2fa    # shows the owner's 2FA as a QR code for your authenticator app
+uv run python -m kavach.tools.setup_env    # creates .env and fills the local tokens and the owner's 2FA secret
+uv run python -m kavach.tools.owner_2fa    # shows the owner's 2FA as a QR code for an authenticator app
+uv run python -m kavach.tools.serve --tunnel none   # builds the console, starts everything: http://127.0.0.1:4173
 ```
-Paste your Delta keys into `.env`, then check (it prints present or missing, never a value):
-```powershell
-uv run python -m kavach.tools.check_env
-uv run uvicorn kavach.server:app --port 8080
+
+- **No Delta key?** Set `KAVACH_VENUE=paper`. KAVACH then trades a simulated account on Delta India's live prices.
+- **Real testnet orders:** create a key at demo.delta.exchange (API Keys, Trading permission, your IP whitelisted).
+  Put it in `.env` as `DELTA_API_KEY` and `DELTA_API_SECRET`.
+- **Check a key:** `uv run python -m kavach.tools.check_keys`. It never prints a secret.
+- **Public link:** drop `--tunnel none` and the launcher opens a Tailscale Funnel (or a Cloudflare tunnel).
+- **Tests:** `uv run pytest -q`. The full crash replay: `uv run pytest -m replay`.
+
+## Why Delta would ship it
+
+- **Retention and fees.** A liquidated account stops trading for good. KAVACH turns a liquidation into a capped loss
+  and refuses only out-of-lane orders, so the trader stays.
+- **Safe AI agents.** A prompt-injected agent cannot leave its lane, and close-all waits for the owner's 2FA. Delta's
+  MCP server becomes safe to recommend to retail.
+- **Marketplace trust.** Subscribers learn that a strategy changed character before their P&L does.
+- **Regulation-ready controls.** The controls SEBI, the SEC and MiFID II expect (size, price collar, order rate, kill
+  switch), with limits learned per key instead of one static number for everyone.
+- **Cheap to run.** About a millisecond per order, one process and Delta's own APIs. No paid model and no external
+  service. It could sit in Delta's API gateway, as an AlgoHub setting, or beside a trader's bot.
+
+## Repository
+
 ```
-In a second terminal, `cd dashboard; npm install; npm run dev` and open http://localhost:5173. For the public link,
-one command serves everything from this laptop and opens a tunnel: `uv run python -m kavach.tools.serve`
-(see [docs/HOSTING.md](docs/HOSTING.md)).
-
-| Key in `.env` | Where it comes from | Needed for |
-|---|---|---|
-| `DELTA_API_KEY`, `DELTA_API_SECRET` | demo.delta.exchange → API Keys (Trading, your IP whitelisted) | real testnet orders (`KAVACH_VENUE=testnet`) |
-| `DELTA_READ_API_KEY`, `DELTA_READ_API_SECRET` | delta.exchange → API Keys (**Read Data only**, IP whitelisted) | your real account in the console (optional) |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | @BotFather on Telegram, then `kavach.tools.telegram_setup` fills the chat id | alerts on your phone (optional) |
-| everything else | `setup_env` fills it | |
-
-With no Delta key at all, `KAVACH_VENUE=paper` trades a simulated account on Delta India's live prices. `uv run python -m kavach.tools.check_keys` checks every key against Delta and Telegram; the two optional ones are explained in [docs/OPTIONAL_SETUP.md](docs/OPTIONAL_SETUP.md).
-
-## How it works
-
-The bot changes one URL and sends one `kavach-key` header: KAVACH speaks Delta's own REST API.
-- **The gate:** a deterministic [Cedar](https://www.cedarpolicy.com/) policy, with one rule per reason code. No model is
-  in the order path.
-- **The checks:** order size, a 2% price collar, order rate, leverage, allowed markets, net delta after the order
-  (option greeks included), day-loss cap, trading hours, and the key's safety level.
-- **Fail-safe:** stale data refuses new risk, while exits always pass.
-- **Learned limits:** each key's lane is learned from its own orders and approved by the owner with 2FA.
-- **Beside the stream:** a drift watch (a time-series forecast plus conformal p-values) and a safety ladder (nudge,
-  throttle, risk-reducing only, flatten, freeze), with alerts on Telegram.
-- **Exchange-side backstop:** Delta's dead man's switch cancels open orders if KAVACH stops.
-
-## Why Delta wants it
-
-In the backtest of 10 October 2025 (the same short-strangle bot on Delta's real BTC prices):
-- **Without KAVACH:** it is liquidated at 02:50 IST and loses **Rs 71,811**.
-- **With KAVACH:** it stops at its owner's cap and loses **Rs 16,478**.
-- **The retry storm:** KAVACH refuses all 31 of its duplicate hedges.
-
-A trader who keeps their account keeps trading, which means retention and volume for Delta. Normal orders pass in
-about a millisecond, so nothing slows down. KAVACH needs no heavy infrastructure: one process on Delta's own APIs, with
-no paid model or external service. It could run in Delta's API gateway, as an AlgoHub setting, or beside a trader's
-bot. The **Impact for Delta** page works this through with your own assumptions.
-
-## More
-
-[User guide](docs/USER_GUIDE.md) · [Full overview](docs/OVERVIEW.md) · [Architecture](docs/ARCHITECTURE.md) · [Hosting](docs/HOSTING.md) ·
-[Going live](docs/GOING_LIVE.md) · [Demo script](docs/DEMO_SCRIPT.md) · [Delta API notes](docs/DELTA_API_NOTES.md) ·
-[Decisions](docs/DECISIONS.md) · [Progress](docs/PROGRESS.md).
-
-Tests: `uv run pytest -q` (560 tests); the replay end to end: `uv run pytest -m replay`.
+kavach/
+  delta/        signing (testnet only), REST client, rate limits, WebSocket
+  gateway/      Delta-compatible proxy; Cedar schema and policies (one forbid per reason code)
+  state/        risk state cache fed by the private WebSocket
+  lanes/        lane learning, templates, compiler to Cedar, owner approval
+  watch/        telemetry, Toto 2 / EWMA forecasts, ACI and W1-ACAS, market stress, the ladder
+  actions/      lane modes, cancel-all, banded reduce-only flatten, dead man's switch
+  marketplace/  strategy mandates and the copy-engine simulator
+  herd/         look-alike early warnings
+  alerts/       English, Hindi and Hinglish templates; console delivery; TOTP approvals
+  agent/        MCP server with Delta's tool names, routed through KAVACH
+  console/      the console's API: account, Check an order, Impact for Delta, the sample desk
+  sims/         bots, the sample desk and the three scenarios
+  venue/        Delta testnet, paper (live prices), replay and dry-run venues
+  tools/        setup, key checks, 2FA QR, launcher, latency and calibration
+dashboard/      the console (Vite, React, TypeScript, Tailwind, Recharts)
+tests/          565 tests
+```
