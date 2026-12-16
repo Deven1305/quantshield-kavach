@@ -173,7 +173,8 @@ Choose the replay speed; **Stop replay** ends it.
 2. Press **Fat-finger size**. The order is refused, and the key steps down the safety ladder.
 3. Open **Order activity** to see the refusal and why; open **Alerts & approvals** to see the alert.
 4. The desk waits while its key is restricted. To give the key its freedom back, press **Resume** on Bots & keys
-   and enter the 6-digit code from your authenticator app.
+   and enter the 6-digit code from your authenticator app. (Add KAVACH to the app once with
+   `uv run python -m kavach.tools.owner_2fa`: it shows a QR code to scan and checks one code.)
 
 ### C. Send an order yourself
 

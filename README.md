@@ -9,7 +9,8 @@ Team QuantShield (Deven Mahajan, Shubham Chavan, Akshat Kumar, Dhruv Kothari) ·
 
 ## Try it
 
-Open the live link from our submission, then **Check an order** (the first page):
+Open **https://kavach.tail51db02.ts.net** (served from our laptop while judging runs), then **Check an order**
+(the first page):
 1. **What the trader does.** Pick a bot's key, a perpetual or any live BTC option, a side, a size and a price.
 2. **Change the situation.** Set a position, a loss so far today, or a market move from −25% to +25%. Or use your real
    Delta position.
@@ -47,6 +48,7 @@ You need Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node 20.19 or new
 ```powershell
 uv sync
 uv run python -m kavach.tools.setup_env    # creates .env and fills the admin token, bot tokens and 2FA secret
+uv run python -m kavach.tools.owner_2fa    # shows the owner's 2FA as a QR code for your authenticator app
 ```
 Paste your Delta keys into `.env`, then check (it prints present or missing, never a value):
 ```powershell
