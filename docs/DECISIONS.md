@@ -86,6 +86,8 @@ Facts behind these decisions, with sources, are in `docs/RESEARCH_LOG.md`.
   - `numpy`, `pandas`, `scipy`: lane fitting, telemetry features, conformal maths, market stress.
   - `jinja2`: alert templates in which every number comes from the event.
   - `pyotp`: TOTP for owner approvals and resume.
+  - `segno` (added 16 Dec 2026): draws the owner-2FA QR code, so adding KAVACH to an authenticator app is one scan
+    instead of typing a 32-character key. Pure Python, no dependencies of its own.
   - `mcp`: the agent's MCP server and the scripted MCP client.
 - Development: `pytest` and `pytest-asyncio` (tests, including async code), `respx` (mocks Delta's HTTP API),
   `hypothesis` (property tests for risk logic), `ruff` (lint and format), `mypy` (lenient type checks).
