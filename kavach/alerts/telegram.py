@@ -18,6 +18,7 @@ import httpx
 
 log = logging.getLogger("kavach.alerts")
 CODE = re.compile(r"^\s*(\d{6})\s*$")
+POLL_SECONDS = 25  # Telegram holds a getUpdates call this long when nothing happens; the HTTP timeout must outlast it
 
 
 class ConsoleNotifier:
@@ -37,17 +38,46 @@ class ConsoleNotifier:
 class TelegramNotifier:
     channel = "telegram"
 
-    def __init__(self, token: str, chat_id: str, *, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        token: str,
+        chat_id: str,
+        *,
+        client: httpx.AsyncClient | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
         logging.getLogger("httpx").setLevel(logging.WARNING)  # its INFO lines carry the URL, and so the token
         self._base = f"https://api.telegram.org/bot{token}"
         self.chat_id = str(chat_id)
         self._client = client or httpx.AsyncClient(timeout=15)
+        self._sleep = sleep
         self._offset = 0
         self.awaiting_code: dict[str, str] = {}  # chat id -> key waiting for a resume code
 
-    async def _call(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
-        response = await self._client.post(f"{self._base}/{method}", json=payload)
-        return response.json() if response.content else {}
+    async def _call(self, method: str, payload: dict[str, Any], *, wait: float | None = None) -> dict[str, Any]:
+        """One Bot API call (``wait``: its HTTP timeout, when longer than usual). A reply that is not JSON (a proxy's
+        error page) reads as a refused call, not a crash."""
+        options: dict[str, Any] = {} if wait is None else {"timeout": wait}
+        response = await self._client.post(f"{self._base}/{method}", json=payload, **options)
+        try:
+            return response.json() if response.content else {}
+        except ValueError:
+            return {"ok": False, "description": f"HTTP {response.status_code}, not JSON"}
+
+    async def check(self) -> dict[str, Any]:
+        """Whether the token works and the bot can reach the chat (the owner must have pressed Start once)."""
+        try:
+            me = await self._call("getMe", {})
+            if not me.get("ok"):
+                return {"ok": False, "error": str(me.get("description") or "the bot token was refused")}
+            bot = "@" + str((me.get("result") or {}).get("username") or "?")
+            chat = await self._call("getChat", {"chat_id": self.chat_id})
+            if not chat.get("ok"):
+                reason = str(chat.get("description") or "refused")
+                return {"ok": False, "bot": bot, "error": f"the bot cannot reach chat {self.chat_id}: {reason}"}
+            return {"ok": True, "bot": bot}
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": f"Telegram did not answer ({type(exc).__name__})"}
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -110,12 +140,30 @@ class TelegramNotifier:
         return f"resume {key}: {'ok' if ok else 'refused'}"
 
     async def poll(self, *, resume: Callable[[str, str], Awaitable[bool]], report: Callable[[str], str]) -> None:
+        """Long-poll for button presses and codes. It never stops: a failure waits and tries again, and is logged once
+        while it lasts. A refused call (a wrong token, or a second KAVACH polling the same bot) would otherwise come
+        back at once and spin."""
+        last_error: str | None = None
         while True:
             try:
-                reply = await self._call("getUpdates", {"offset": self._offset, "timeout": 25})
+                ask = {"offset": self._offset, "timeout": POLL_SECONDS}
+                reply = await self._call("getUpdates", ask, wait=POLL_SECONDS + 10)
+                if not reply.get("ok"):
+                    error = str(reply.get("description") or "refused")
+                    if error != last_error:
+                        log.warning("telegram poll refused: %s", error)
+                    last_error = error
+                    await self._sleep(60 if reply.get("error_code") == 401 else 10)
+                    continue
+                last_error = None
                 for update in reply.get("result") or []:
                     self._offset = max(self._offset, int(update.get("update_id", 0)) + 1)
                     await self.handle(update, resume=resume, report=report)
-            except httpx.HTTPError as exc:
-                log.warning("telegram poll failed: %s", type(exc).__name__)
-                await asyncio.sleep(5)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # the chat's buttons must keep working: wait and try again
+                error = type(exc).__name__
+                if error != last_error:
+                    log.warning("telegram poll failed: %s", error)
+                last_error = error
+                await self._sleep(5)
