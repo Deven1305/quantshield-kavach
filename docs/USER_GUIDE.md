@@ -1,8 +1,7 @@
 # Using KAVACH: a guide to the app
 
 This guide explains what KAVACH is, what every part of the console does, and how to use it, step by step. To run
-it, see the [README](../README.md); to share it as a live link, see [HOSTING.md](HOSTING.md); for the two optional
-add-ons (your real Delta account, read-only, and Telegram alerts), see [OPTIONAL_SETUP.md](OPTIONAL_SETUP.md).
+it, see the [README](../README.md); for how the parts fit together, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 1. What KAVACH is
 
@@ -37,7 +36,7 @@ your bot ──(base URL changed to KAVACH)──> KAVACH ──(allowed orders,
 | **Live state** | Each key's positions, net delta (its exposure, in BTC) and today's profit or loss, kept up to date from Delta |
 | **Drift watch** | A small forecasting model plus a statistical test. It notices when a key's behaviour stops looking like itself, beside the order stream so it never slows an order down |
 | **Safety ladder** | How much freedom a key has: normal, then a nudge (L1), then slowed down (L2), then risk-reducing orders only (L3), then closing out (L4, only if the owner opted in), then frozen. Going back up needs the owner's 2FA |
-| **Alerts** | In the console, and on Telegram if set up, in English, Hindi or Hinglish. Every number in an alert comes from the event log |
+| **Alerts** | In the console, in English, Hindi or Hinglish. Every number in an alert comes from the event log |
 | **Dead man's switch** | On testnet, KAVACH keeps Delta's heartbeat alive. If KAVACH ever stops, Delta itself cancels the open orders |
 
 ## 3. Where the data comes from
@@ -46,10 +45,9 @@ your bot ──(base URL changed to KAVACH)──> KAVACH ──(allowed orders,
 |---|---|---|---|
 | `testnet` | Delta's live testnet market | **Real orders on Delta's testnet**, with real order IDs and test funds | A testnet trading key |
 | `paper` | **Delta India's live prices** | Filled on a simulated account at the live best bid and ask | None |
-| Your real account (optional, with either mode) | | **Read-only**: KAVACH shows your real balances, positions, orders and fills, and never trades there | A read-only key |
 | Crash replays (any mode) | Delta's real BTC candles of 10 Oct 2025 (option prices modelled) | Inside the server only; nothing reaches an exchange | None |
 
-The sidebar shows the mode under "Environment", and whether your real Delta account is connected.
+The sidebar shows the mode under "Environment".
 
 ## 4. The checks, and what each refusal means
 
@@ -84,8 +82,7 @@ five numbered steps:
    the size, the order type and the price. Presets fill these in: *Normal order*, *Fat finger*, *Price typo*,
    *Near the cap*, *Crash: BTC −10%*.
 2. **Change the situation (what-if):** the key's position in that market, its loss so far today, and a market move
-   from −25% to +25%. **Use my real Delta position** loads what you hold on your real account. **Back to the live
-   state** clears the what-ifs. What-ifs never change the real state.
+   from −25% to +25%. **Back to the live state** clears the what-ifs. What-ifs never change the real state.
 3. **What KAVACH sees:** Delta's live quote (bid, ask, spread, how fast it moved in the last minute), the order book
    for this size (how much fills now and at what average price), and the key's net delta and day P&L.
 4. **The decision, and why:** a green light or a refusal, then every check with its numbers: pass, fail, "waived:
@@ -106,9 +103,8 @@ level and how close it is to its limits, why orders were refused, the latest ale
 
 - **Order activity:** every order any bot sent, and what KAVACH decided. Filter by outcome (allowed, blocked, held)
   or by key, and click a row for the full explanation, with the numbers behind each check.
-- **Portfolio:** your real Delta India account (read-only) at the top, if connected. Below it is the account KAVACH
-  trades on (paper or testnet): balance, unrealized and realized P&L, margin, what is available, equity during this
-  session, open positions, open orders (with Cancel), and fills.
+- **Portfolio:** the account KAVACH trades on (paper or testnet): balance, unrealized and realized P&L, margin, what
+  is available, equity during this session, open positions, open orders (with Cancel), and fills.
 - **Markets:** Delta's perpetual futures with live prices. **Order** opens the ticket for that market.
 
 ### Protect
