@@ -54,7 +54,7 @@ function Step({ n, title, children, right }: { n: number; title: string; childre
 }
 
 export function Check() {
-  const { keys, state, notify, refresh } = useLive();
+  const { keys, state, notify, refresh, status } = useLive();
   const modes = useModes();
   const quotes = state.market?.quotes ?? [];
   const venue = VENUES[state.venue ?? ""];
@@ -344,7 +344,8 @@ export function Check() {
                     </div>
                     {result.watch?.p_value !== undefined && result.watch?.p_value !== null ? (
                       <div className="faint">
-                        drift model: p = {Number(result.watch.p_value).toFixed(3)} {result.watch.p_value < result.watch.alpha ? "(unusual)" : "(normal)"}
+                        drift model{status?.drift?.model ? ` (${status.drift.model})` : ""}: p = {Number(result.watch.p_value).toFixed(3)}{" "}
+                        {result.watch.p_value < result.watch.alpha ? "(unusual)" : "(normal)"}
                       </div>
                     ) : null}
                   </div>
