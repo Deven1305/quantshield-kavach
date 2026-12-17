@@ -1,6 +1,7 @@
 """Console routes for the dashboard (owner only, like every /kavach route but health).
 
-- ``GET /kavach/console/status``: venue, where prices come from, alert channel, whether 2FA is set up.
+- ``GET /kavach/console/status``: venue, where prices come from, alert channel, whether 2FA is set up, and whether
+  the gate's own data is fresh (on testnet, how its feed is doing).
 - ``GET /kavach/market``: the live watchlist (Delta India's public prices, or testnet's).
 - ``GET /kavach/account``: the paper account, or the testnet account read from Delta.
 - ``POST /kavach/console/check``: the pre-trade check. The gate's decision for an order that is not sent, each control
@@ -135,6 +136,13 @@ def _drift_model(state: Any) -> dict[str, Any] | None:
     }
 
 
+def _gate_data(state: Any, service: GatewayService) -> dict[str, Any]:
+    """Whether the gate's own data is fresh and, on testnet, how its feed is doing. The prices above come from the
+    console's display feed, so they can look live while the gate refuses new risk because its own feed is down."""
+    feed = getattr(state, "state_feed", None)
+    return {"stale": service.state.is_stale(), "feed": feed.health.as_dict() if feed is not None else None}
+
+
 def _desk(request: Request) -> LiveDesk | None:
     return getattr(request.app.state, "desk", None)
 
@@ -162,6 +170,7 @@ def create_console_router() -> APIRouter:
             "started_at": state.started_at,
             "inr_per_usd": getattr(settings, "inr_per_usd", None),
             "drift": _drift_model(state),
+            "gate": _gate_data(state, service),
             "owner_pin": owner_guard(request).enabled,
             "owner": owner_guard(request).is_owner(request.headers.get(OWNER_HEADER)),
         }
