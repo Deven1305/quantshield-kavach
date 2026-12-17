@@ -24,9 +24,13 @@ def tokens():
 def test_a_new_env_gets_every_local_secret_and_paper_mode(tmp_path: Path):
     example, env = tmp_path / ".env.example", tmp_path / ".env"
     example.write_text(EXAMPLE, encoding="utf-8")
-    report = setup(env, example, token=tokens(), totp_secret=lambda: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
+    report = setup(
+        env, example, token=tokens(), totp_secret=lambda: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", owner_pin=lambda: "024680"
+    )
     text = env.read_text(encoding="utf-8")
-    assert report.created and report.filled == ["KAVACH_ADMIN_TOKEN", "KAVACH_CLIENT_KEYS", "TOTP_SECRET"]
+    assert report.created
+    assert report.filled == ["KAVACH_ADMIN_TOKEN", "KAVACH_CLIENT_KEYS", "TOTP_SECRET", "KAVACH_OWNER_PIN"]
+    assert "KAVACH_OWNER_PIN=024680" in text
     assert "KAVACH_ADMIN_TOKEN=tok0   # owner actions" in text  # the comment is kept
     assert f"KAVACH_CLIENT_KEYS={BOTS[0]}:tok1,{BOTS[1]}:tok2,{BOTS[2]}:tok3" in text
     assert (
@@ -45,11 +49,12 @@ def test_values_already_set_are_never_replaced(tmp_path: Path):
     example.write_text(EXAMPLE, encoding="utf-8")
     env.write_text(
         "DELTA_API_KEY=key\nDELTA_API_SECRET=secret\nKAVACH_ADMIN_TOKEN=mine\nKAVACH_CLIENT_KEYS=fleet:mytok\n"
-        "TOTP_SECRET=ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP\nKAVACH_VENUE=auto\n",
+        "TOTP_SECRET=ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP\nKAVACH_VENUE=auto\nKAVACH_OWNER_PIN=135790\n",
         encoding="utf-8",
     )
     report = setup(env, example, token=tokens())
     text = env.read_text(encoding="utf-8")
     assert not report.created and report.filled == [] and report.totp_uri is None
     assert "KAVACH_ADMIN_TOKEN=mine" in text and "KAVACH_CLIENT_KEYS=fleet:mytok" in text
+    assert "KAVACH_OWNER_PIN=135790" in text
     assert "DELTA_API_SECRET=secret" in text and report.venue == "testnet"  # testnet keys present

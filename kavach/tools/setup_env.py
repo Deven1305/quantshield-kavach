@@ -4,7 +4,8 @@
 
 - With no .env yet, it copies .env.example.
 - It fills in every local secret that is missing or still a ``change-me`` placeholder: the console's admin token, the
-  bots' tokens, and the owner's 2FA (TOTP) secret.
+  bots' tokens, the owner's 2FA (TOTP) secret, and the owner PIN that guards owner actions on a public link (read it in
+  .env: it is never printed).
 - With KAVACH_VENUE left on ``auto`` it picks ``testnet`` when testnet keys are present, otherwise ``paper`` (Delta
   India's live prices, no keys needed).
 
@@ -71,6 +72,7 @@ def setup(
     *,
     token: Callable[[], str] = lambda: secrets.token_urlsafe(32),
     totp_secret: Callable[[], str] = pyotp.random_base32,
+    owner_pin: Callable[[], str] = lambda: f"{secrets.randbelow(10**6):06d}",
 ) -> SetupReport:
     report = SetupReport()
     if not env_path.exists():
@@ -89,6 +91,9 @@ def setup(
         _set(lines, "TOTP_SECRET", secret)
         report.filled.append("TOTP_SECRET")
         report.totp_uri = pyotp.TOTP(secret).provisioning_uri(name="owner", issuer_name="KAVACH")
+    if _needs(values, "KAVACH_OWNER_PIN"):
+        _set(lines, "KAVACH_OWNER_PIN", owner_pin())
+        report.filled.append("KAVACH_OWNER_PIN")
     has_keys = bool(values.get("DELTA_API_KEY")) and bool(values.get("DELTA_API_SECRET"))
     report.missing_delta_keys = not has_keys
     if values.get("KAVACH_VENUE", "auto") in ("", "auto"):
@@ -106,6 +111,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     report = setup(args.env, args.example)
     print(f"{args.env.name}: {'created from ' + args.example.name if report.created else 'updated'}")
     print(f"filled in: {', '.join(report.filled) or 'nothing (everything was already set)'}")
+    if "KAVACH_OWNER_PIN" in report.filled:
+        print("The owner PIN is in .env (KAVACH_OWNER_PIN). On the console, Owner mode (bottom left) asks for it.")
     if report.venue:
         print(f"KAVACH_VENUE={report.venue}")
     elif not report.missing_delta_keys and "KAVACH_VENUE=paper" in args.env.read_text(encoding="utf-8"):
