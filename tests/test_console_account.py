@@ -27,10 +27,12 @@ class FakeRest:
                             "unrealized_pnl": "2.7"}, {"product_symbol": "ETHUSD", "size": 0}]}  # fmt: skip
 
     async def get_open_orders(self):
-        return {"result": [{"id": 7, "product_symbol": "BTCUSD", "size": 1, "side": "buy", "state": "open"}]}
+        return {"result": [{"id": 7, "product_symbol": "BTCUSD", "size": 1, "side": "buy", "state": "open",
+                            "user_id": 40632154, "meta_data": {"ip": "203.0.113.9", "post_only": True}}]}  # fmt: skip
 
     async def get_fills(self):
-        return {"result": []}
+        return {"result": [{"product_symbol": "BTCUSD", "side": "buy", "size": 1, "price": "46000",
+                            "commission": "0.02", "order_id": "7", "created_at": "2026-12-17T10:10:35Z"}]}  # fmt: skip
 
 
 class Clock:
@@ -56,6 +58,17 @@ async def test_reads_the_account_and_caches_it():
     clock.now = 11.0
     await account.read(85.0)
     assert rest.calls == 2
+
+
+async def test_open_orders_carry_only_what_the_console_shows():
+    state = StateCache()
+    state.record_accepted("agent-01", "7")
+    view = await TestnetAccount(FakeRest(), state, clock=Clock()).read(85.0)
+    order = view["open_orders"][0]
+    assert order["principal"] == "agent-01" and order["post_only"] is True and order["product_symbol"] == "BTCUSD"
+    assert "user_id" not in order and "meta_data" not in order  # the account's id and the IP stay off a public page
+    assert "203.0.113.9" not in str(view) and "40632154" not in str(view)
+    assert view["fills"][0]["ts"] == 1797502235.0  # Delta's ISO time, as epoch seconds
 
 
 async def test_a_failed_read_is_shown_not_raised():
