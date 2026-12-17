@@ -98,6 +98,8 @@ class Settings(BaseSettings):
     kavach_stale_after_seconds: float = 3.0
 
     totp_secret: SecretStr | None = None
+    # A public link: with this set, owner actions also need this PIN and visitors share rate limits (OwnerGuard).
+    kavach_owner_pin: SecretStr | None = None
     alert_lang: Literal["en", "hi", "hinglish"] = "hinglish"
 
     inr_per_usd: float = 85.0

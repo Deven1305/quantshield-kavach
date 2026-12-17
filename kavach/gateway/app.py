@@ -8,6 +8,9 @@
 
 The service lives on ``app.state.gateway`` and the admin token on ``app.state.admin_token``; the composition root
 (``kavach.server``) or a test sets them.
+
+A public link adds one more layer, ``app.state.owner_guard``: with the team's PIN set (KAVACH_OWNER_PIN), owner actions
+need it too, and visitors share rate limits (see ``OwnerGuard``).
 """
 
 from __future__ import annotations
@@ -17,7 +20,8 @@ import hmac
 import json
 import math
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections import deque
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request
@@ -29,6 +33,11 @@ from kavach.gateway.service import BadRequest, GatewayResult, GatewayService
 SSE_HEARTBEAT_SECONDS = 15.0
 SSE_REPLAY = 300
 POLL_WAIT_SECONDS = 20.0  # a poll with nothing new is held this long at most, well under any proxy's timeout
+OWNER_HEADER = "kavach-owner-pin"
+OWNER_MAX_FAILURES = 5  # wrong PINs within the window before owner actions lock
+OWNER_FAILURE_WINDOW_SECONDS = 600.0
+OWNER_LOCKOUT_SECONDS = 600.0
+VISITOR_LIMITS_PER_MINUTE = {"check": 120, "write": 30}  # shared by every visitor of a public link
 
 
 class KavachHTTPError(Exception):
@@ -60,6 +69,101 @@ def require_admin(request: Request) -> None:
     supplied = request.headers.get("kavach-admin", "")
     if not hmac.compare_digest(expected.encode(), supplied.encode()):
         raise KavachHTTPError(401, "ADMIN_UNAUTHORIZED")
+
+
+class OwnerGuard:
+    """A public link's protection, so a judge's hands-on session cannot break the demo for the next one.
+
+    With the team's PIN set, owner actions (a key's mode, lanes, drift budgets, approvals, the demo reset) need it in
+    the ``kavach-owner-pin`` header, checked here on the server: the web app's proxy adds only the admin token, which
+    every page load carries. Five wrong PINs within ten minutes lock owner actions for ten. Everyone can still check,
+    place and cancel orders, run the sample desk and the replays, within per-minute limits all visitors share; the
+    owner is not limited. Without a PIN nothing is locked or limited, as before."""
+
+    def __init__(
+        self,
+        pin: str | None,
+        *,
+        limits: Mapping[str, int] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._pin = (pin or "").strip()
+        self._limits = dict(VISITOR_LIMITS_PER_MINUTE if limits is None else limits)
+        self._clock = clock
+        self._failures: deque[float] = deque()
+        self._locked_until = 0.0
+        self._hits: dict[str, deque[float]] = {}
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self._pin)
+
+    def is_owner(self, supplied: str | None) -> bool:
+        if not self.enabled or not supplied:
+            return False
+        return hmac.compare_digest(self._pin.encode(), supplied.strip().encode())
+
+    def check(self, supplied: str | None) -> None:
+        """Pass the owner, refuse everyone else (403), and lock out a guesser (429)."""
+        if not self.enabled:
+            return
+        now = self._clock()
+        if now < self._locked_until:
+            wait = math.ceil(self._locked_until - now)
+            raise KavachHTTPError(429, "OWNER_LOCKED", f"Too many wrong PINs: owner actions are locked for {wait} s.")
+        if not supplied:
+            raise KavachHTTPError(
+                403,
+                "OWNER_PIN_REQUIRED",
+                "This is an owner action: unlock Owner mode with the team's PIN (bottom left of the console). "
+                "It keeps the shared demo working for every visitor.",
+            )
+        if self.is_owner(supplied):
+            return
+        while self._failures and now - self._failures[0] > OWNER_FAILURE_WINDOW_SECONDS:
+            self._failures.popleft()
+        self._failures.append(now)
+        if len(self._failures) >= OWNER_MAX_FAILURES:
+            self._failures.clear()
+            self._locked_until = now + OWNER_LOCKOUT_SECONDS
+        raise KavachHTTPError(403, "OWNER_PIN_INVALID", "Wrong owner PIN.")
+
+    def allow(self, kind: str) -> None:
+        """Count one visitor action of this kind; 429 when the shared per-minute limit is used up."""
+        limit = self._limits.get(kind)
+        if not self.enabled or not limit:
+            return
+        now = self._clock()
+        hits = self._hits.setdefault(kind, deque())
+        while hits and now - hits[0] >= 60.0:
+            hits.popleft()
+        if len(hits) >= limit:
+            wait = max(1, math.ceil(60.0 - (now - hits[0])))
+            raise KavachHTTPError(
+                429, "RATE_LIMITED", f"Many visitors are trying KAVACH right now: try again in {wait} s."
+            )
+        hits.append(now)
+
+
+def owner_guard(request: Request) -> OwnerGuard:
+    guard = getattr(request.app.state, "owner_guard", None)
+    return guard if isinstance(guard, OwnerGuard) else OwnerGuard(None)
+
+
+def require_owner(request: Request) -> None:
+    """A dependency for owner actions: the team's PIN when one is set (nothing otherwise)."""
+    owner_guard(request).check(request.headers.get(OWNER_HEADER))
+
+
+def visitor_limit(kind: str) -> Callable[[Request], None]:
+    """A dependency that counts one visitor action of ``kind`` ("check" or "write") against the shared limit."""
+
+    def limit(request: Request) -> None:
+        guard = owner_guard(request)
+        if guard.enabled and not guard.is_owner(request.headers.get(OWNER_HEADER)):
+            guard.allow(kind)
+
+    return limit
 
 
 async def json_body(request: Request) -> dict[str, Any]:
@@ -236,6 +340,7 @@ def create_app(
     @app.post("/kavach/approvals/{approval_id}")
     async def decide_approval(approval_id: str, request: Request) -> JSONResponse:
         require_admin(request)
+        require_owner(request)
         body = await json_body(request)
         result = await _service(request).decide_approval(
             approval_id, code=str(body.get("code") or ""), approve=body.get("approve", True) is not False

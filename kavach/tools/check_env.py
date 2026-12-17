@@ -57,6 +57,7 @@ OPTIONAL_VARIABLES = (
     "kavach_watch_alpha",
     "kavach_watch_method",
     "kavach_price_collar_bps",
+    "kavach_owner_pin",
 )
 WIDTH = max(map(len, REQUIRED_VARIABLES + TRADING_VARIABLES + OPTIONAL_VARIABLES))
 

@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 
 from kavach.actions.runner import LadderRunner
-from kavach.gateway.app import KavachHTTPError, json_body, require_admin
+from kavach.gateway.app import KavachHTTPError, json_body, require_admin, require_owner
 from kavach.watch.ladder import L4, NORMAL, RANK, STICKY
 
 
@@ -50,7 +50,7 @@ def create_actions_router() -> APIRouter:
             **recent,
         }
 
-    @router.post("/keys/{key}/resume")
+    @router.post("/keys/{key}/resume", dependencies=[Depends(require_owner)])
     async def resume(key: str, request: Request) -> dict[str, Any]:
         _known(request, key)
         body = await json_body(request)
@@ -58,7 +58,7 @@ def create_actions_router() -> APIRouter:
         transition = _runner(request).resume(key)
         return {"key": key, "mode": NORMAL, "changed": transition is not None}
 
-    @router.post("/keys/{key}/mode")
+    @router.post("/keys/{key}/mode", dependencies=[Depends(require_owner)])
     async def set_mode(key: str, request: Request) -> dict[str, Any]:
         _known(request, key)
         body = await json_body(request)
