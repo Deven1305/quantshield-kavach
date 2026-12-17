@@ -52,6 +52,8 @@ OPTIONAL_VARIABLES = (
     "inr_per_usd",
     "replay_speed",
     "forecaster",
+    "forecaster_timeout_seconds",
+    "forecaster_retry_seconds",
     "kavach_watch_alpha",
     "kavach_watch_method",
     "kavach_price_collar_bps",

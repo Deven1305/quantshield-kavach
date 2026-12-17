@@ -106,6 +106,20 @@ def what_if_input(raw: Any) -> dict[str, Any] | None:
     return out or None
 
 
+def _drift_model(state: Any) -> dict[str, Any] | None:
+    """Which model serves the drift watch right now (Toto 2, or the EWMA it falls back to), for the console's label."""
+    watcher = getattr(state, "watcher", None)
+    if watcher is None:
+        return None
+    status = watcher.status()
+    return {
+        "model": status["forecaster_model"],
+        "toto_active": status["toto_active"],
+        "note": status["forecaster_note"],
+        "restarts": status["toto_restarts"],
+    }
+
+
 def _desk(request: Request) -> LiveDesk | None:
     return getattr(request.app.state, "desk", None)
 
@@ -132,6 +146,7 @@ def create_console_router() -> APIRouter:
             "products": len(service.store.snapshot().products),
             "started_at": state.started_at,
             "inr_per_usd": getattr(settings, "inr_per_usd", None),
+            "drift": _drift_model(state),
         }
 
     @router.get("/market")
