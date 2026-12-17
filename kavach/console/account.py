@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime
 from typing import Any
 
 from kavach.delta.models import Position
@@ -27,6 +28,46 @@ def _num(value: Any) -> float | None:
         return None if value is None or value == "" else float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _epoch(value: Any) -> float | None:
+    """When a fill happened, in epoch seconds. Delta's fills say it as ISO 8601 text (``2026-12-17T10:10:35.52Z``);
+    a number is read as seconds, milliseconds or microseconds by its size."""
+    number = _num(value)
+    if number is not None:
+        return number / 1e6 if number > 1e14 else number / 1e3 if number > 1e11 else number
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+ORDER_FIELDS = (
+    "id",
+    "product_id",
+    "product_symbol",
+    "side",
+    "size",
+    "unfilled_size",
+    "limit_price",
+    "order_type",
+    "state",
+    "reduce_only",
+    "client_order_id",
+    "created_at",
+)
+
+
+def _order_row(order: Mapping[str, Any], owner: Callable[[str], str | None]) -> dict[str, Any]:
+    """An open order as the console shows it, with the key that sent it. Only these fields: Delta's own order also
+    carries the account's user id and the IP the order came from, which a public page must not show."""
+    row = {field: order.get(field) for field in ORDER_FIELDS}
+    row["product_symbol"] = row["product_symbol"] or (order.get("product") or {}).get("symbol")
+    row["post_only"] = bool(order.get("post_only") or (order.get("meta_data") or {}).get("post_only"))
+    row["principal"] = owner(str(order.get("id")))
+    return row
 
 
 class TestnetAccount:
@@ -99,7 +140,7 @@ class TestnetAccount:
         usd = next((w for w in wallets if w["asset"] in ("USD", "USDT")), None)
         recent = [
             {
-                "ts": _num(f.get("created_at_ts")) or _num(f.get("created_at")),
+                "ts": _epoch(f.get("created_at")),
                 "symbol": f.get("product_symbol") or (f.get("product") or {}).get("symbol"),
                 "side": f.get("side"),
                 "size": _num(f.get("size")),
@@ -119,7 +160,7 @@ class TestnetAccount:
             "available_usd": usd["available"] if usd else None,
             "unrealized_usd": sum(r["upl_usd"] or 0.0 for r in rows),
             "positions": rows,
-            "open_orders": [{**o, "principal": owner(str(o.get("id")))} for o in rest.result(orders) or []],
+            "open_orders": [_order_row(o, owner) for o in rest.result(orders) or []],
             "fills": recent,
         }
 
