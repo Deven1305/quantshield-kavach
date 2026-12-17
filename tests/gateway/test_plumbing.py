@@ -35,7 +35,7 @@ async def test_bus_delivers_to_subscribers_and_replays_history():
 def test_a_reconnecting_dashboard_gets_only_what_it_missed():
     bus = EventBus(history=5)
     for n in range(1, 8):  # seq 1..7; the history keeps 3..7
-        bus.publish("decision", {"n": n})
+        bus.publish("state", {"n": n})
     assert [e.seq for e in bus.backlog(replay=2)] == [6, 7]  # a new dashboard
     assert [e.seq for e in bus.backlog(replay=2, after=5)] == [6, 7]  # it saw up to 5
     assert bus.backlog(replay=2, after=7) == []  # it is up to date
@@ -43,10 +43,33 @@ def test_a_reconnecting_dashboard_gets_only_what_it_missed():
     assert [e.seq for e in bus.backlog(replay=2, after=900)] == [6, 7]  # the server restarted: start again
 
 
+def test_a_new_dashboard_also_gets_the_recent_decisions_and_alerts():
+    bus = EventBus()
+    bus.publish("decision", {"n": "order"})
+    bus.publish("alert", {"n": "alert"})
+    for n in range(500):  # a few minutes of prices and drift points
+        bus.publish("market" if n % 2 else "watch", {"n": n})
+    backlog = bus.backlog(replay=300)
+    assert [e.data["n"] for e in backlog[:2]] == ["order", "alert"]  # kept, oldest first, before the window
+    assert len(backlog) == 302 and backlog[-1].seq == 502
+    reconnect = bus.backlog(replay=300, after=500)
+    assert [e.topic for e in reconnect] == ["watch", "market"]  # a reconnecting dashboard gets only what it missed
+
+
+def test_the_kept_rare_events_are_capped():
+    bus = EventBus(history=5000)
+    for n in range(600):
+        bus.publish("decision", {"n": n})
+    for n in range(300):
+        bus.publish("state", {"n": n})
+    backlog = bus.backlog(replay=300)
+    assert len(backlog) == 500 and backlog[0].data["n"] == 400  # the last 200 decisions, then the window
+
+
 async def test_a_polling_dashboard_gets_the_same_feed():
     bus = EventBus(history=5)
     for n in range(1, 4):
-        bus.publish("decision", {"n": n})
+        bus.publish("state", {"n": n})
     assert [e.seq for e in await bus.next_batch(replay=2)] == [2, 3]  # a new dashboard: the latest events
     assert [e.seq for e in await bus.next_batch(after=1, limit=1)] == [2]  # oldest first, at most the limit
     assert await bus.next_batch(after=3) == []  # up to date, and not asked to wait
