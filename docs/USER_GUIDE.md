@@ -144,7 +144,9 @@ Choose the replay speed; **Stop replay** ends it.
 
 **System health** shows:
 - where allowed orders go;
-- the prices the gate uses;
+- the prices the gate uses, and whether the gate's own data is fresh. On testnet the gate follows its own feed from
+  Delta. If that feed stops (for example because Delta refuses the machine's IP), new risk is refused and the feed
+  restarts by itself every few seconds to a minute; the row says why it stopped and when it tries again;
 - the gate's latency (median and 99th percentile);
 - Delta's rate limit;
 - the dead man's switch.
