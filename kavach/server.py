@@ -59,7 +59,7 @@ from kavach.state.feed import DeltaStateFeed, market_symbols
 from kavach.venue.base import Venue
 from kavach.venue.delta_testnet import DeltaTestnetVenue
 from kavach.venue.dryrun import DryRunVenue
-from kavach.venue.live_market import PRODUCTION_SOURCE, TESTNET_SOURCE, LiveMarket
+from kavach.venue.live_market import PRODUCTION_SOURCE, TESTNET_SOURCE, WATCHLIST, LiveMarket
 from kavach.venue.paper import PaperVenue, drive_paper, feed_live_state
 from kavach.venue.replay import ReplayVenue
 from kavach.venue.replay_driver import REPLAY_START, ReplayClock, build_replay_venue, drive, owner_fills
@@ -228,7 +228,7 @@ def start_testnet_feed(
     if not isinstance(venue, DeltaTestnetVenue) or settings.delta_api_key is None or settings.delta_api_secret is None:
         return None, []
     underlyings = sorted({u for p in service.store.snapshot().principals.values() for u in p.lane.allowed_underlyings})
-    marks, tickers = market_symbols(service.store.snapshot().products.values(), underlyings)
+    marks, tickers = market_symbols(service.store.snapshot().products.values(), underlyings, also_perps=WATCHLIST)
     private = DeltaWS(
         settings.delta_ws_url,
         api_key=settings.delta_api_key.get_secret_value(),
