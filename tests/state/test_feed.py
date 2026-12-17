@@ -1,10 +1,14 @@
-"""Delta WebSocket messages (shapes from the docs) update the state cache; start-up seeding from REST."""
+"""Delta WebSocket messages (shapes from the docs) update the state cache; start-up seeding from REST; the feed is
+started again after any failure, and a half-dead feed never keeps the state fresh."""
 
+import asyncio
 from decimal import Decimal
 
 import httpx
+import pytest
 import respx
 
+from kavach.delta.errors import DeltaAuthError, DeltaIPNotWhitelisted
 from kavach.delta.rest import DeltaRest
 from kavach.sims.catalog import default_catalog
 from kavach.state.cache import StateCache
@@ -87,3 +91,107 @@ async def test_seed_loads_positions_and_open_orders_for_the_default_principal():
     state = cache.snapshot("riya-7f2a")
     assert state.positions["BTCUSD"].size == -50
     assert state.open_orders == 1
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = NOW
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Stop(Exception):
+    """Ends a test's endless follow loop at a chosen wait."""
+
+
+def scripted(clock, waits_before_stop):
+    """A feed whose seed and run a test replaces, with a sleep that records each wait (and what the console showed
+    then) and stops the loop after the given number of waits."""
+    cache = StateCache(clock=clock, product_lookup=PRODUCTS.get, require_feed=True)
+    waits, seen = [], []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+        seen.append(feed.health)
+        clock.now += seconds
+        if len(waits) == waits_before_stop:
+            raise Stop
+
+    feed = DeltaStateFeed(cache, default_principal="riya-7f2a", clock=clock, sleep=sleep)
+    return feed, waits, seen
+
+
+async def test_a_start_refused_by_delta_is_retried_until_it_answers():
+    clock = Clock()
+    feed, waits, seen = scripted(clock, 3)
+    refused = DeltaIPNotWhitelisted(
+        "GET /v2/positions/margined failed: HTTP 401", code="ip_not_whitelisted_for_api_key"
+    )
+    seeds = [refused, refused, None]
+
+    async def seed(rest):
+        step = seeds.pop(0)
+        if step is not None:
+            raise step
+        return 0
+
+    async def run(*sockets):
+        seen.append(feed.health)
+        clock.now += 30
+        raise DeltaAuthError("WebSocket key-auth failed (ip_not_whitelisted)", code="ip_not_whitelisted")
+
+    feed.seed, feed.run = seed, run
+    with pytest.raises(Stop):
+        await feed.follow(object())
+    assert waits == [5.0, 10.0, 30.0]  # backing off, never giving up
+    first, second, following, dropped = seen
+    assert first.error == "DeltaIPNotWhitelisted (ip_not_whitelisted_for_api_key)" and first.failures == 1
+    assert not second.following and second.failures == 2 and second.retry_at == NOW + 5.0 + 10.0
+    assert following.following and following.error is None and following.failures == 2
+    assert dropped.error == "DeltaAuthError (ip_not_whitelisted)" and dropped.failures == 3
+
+
+async def test_a_long_run_starts_the_retries_from_the_shortest_wait_again():
+    clock = Clock()
+    feed, waits, _ = scripted(clock, 3)
+    runs = [10, 10, 600]  # seconds each run lasts before a socket closes
+
+    async def seed(rest):
+        return 0
+
+    async def run(*sockets):
+        clock.now += runs.pop(0)
+
+    feed.seed, feed.run = seed, run
+    with pytest.raises(Stop):
+        await feed.follow(object())
+    assert waits == [5.0, 10.0, 5.0]
+    assert feed.health.error == "a socket closed" and feed.health.failures == 3 and not feed.health.following
+
+
+class FakeSocket:
+    def __init__(self, messages, error=None) -> None:
+        self._messages, self._error = messages, error
+        self.closed = False
+
+    async def messages(self):
+        try:
+            await asyncio.sleep(0)  # let every socket start before one fails
+            for message in self._messages:
+                yield message
+            if self._error is not None:
+                raise self._error
+            await asyncio.Event().wait()  # a healthy socket: waits for more
+        finally:
+            self.closed = True
+
+
+async def test_when_one_socket_fails_the_feed_stops_them_all():
+    cache, feed = make()
+    public = FakeSocket([{"type": "mark_price", "sy": "MARK:BTCUSD", "p": "120000"}])
+    private = FakeSocket([], error=DeltaAuthError("WebSocket key-auth failed (ip_not_whitelisted)"))
+    with pytest.raises(DeltaAuthError):
+        await asyncio.wait_for(feed.run(private, public), timeout=2)
+    assert cache.market_view().marks["BTCUSD"] == Decimal("120000")
+    assert public.closed and private.closed  # prices alone must not keep the state fresh while fills go unseen

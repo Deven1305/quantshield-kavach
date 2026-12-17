@@ -218,11 +218,15 @@ async def prime_market(market: LiveMarket | None) -> None:
         log.warning("live prices not loaded at start-up: %s", type(exc).__name__)
 
 
-def start_testnet_feed(settings: Settings, service: GatewayService) -> list[asyncio.Task[None]]:
-    """Seed positions and open orders from REST, then follow the private and public sockets."""
+def start_testnet_feed(
+    settings: Settings, service: GatewayService
+) -> tuple[DeltaStateFeed | None, list[asyncio.Task[None]]]:
+    """The gate's own feed on testnet: seed positions and open orders from REST, then follow the private and public
+    sockets, starting both again whenever either fails (a key refused at start-up must not leave the gate blind until
+    someone restarts the server)."""
     venue = service.venue
     if not isinstance(venue, DeltaTestnetVenue) or settings.delta_api_key is None or settings.delta_api_secret is None:
-        return []
+        return None, []
     underlyings = sorted({u for p in service.store.snapshot().principals.values() for u in p.lane.allowed_underlyings})
     marks, tickers = market_symbols(service.store.snapshot().products.values(), underlyings)
     private = DeltaWS(
@@ -236,13 +240,8 @@ def start_testnet_feed(settings: Settings, service: GatewayService) -> list[asyn
     public.subscribe("mark_price", marks)
     public.subscribe("ticker", tickers)
     feed = DeltaStateFeed(service.state, default_principal=RIYA_ID)
-
-    async def run() -> None:
-        seeded = await feed.seed(venue.rest)
-        log.info("state seeded with %d positions; following %d tickers", seeded, len(tickers))
-        await feed.run(private, public)
-
-    return [asyncio.create_task(run())]
+    log.info("state feed: following %d tickers once seeded", len(tickers))
+    return feed, [asyncio.create_task(feed.follow(venue.rest, private, public))]
 
 
 def build_heartbeat(service: GatewayService, watcher: Watcher) -> HeartbeatKeeper | None:
@@ -416,6 +415,8 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             app.state.owner_guard = OwnerGuard(pin.get_secret_value() if pin else None)
             agent_token = resolved.client_tokens().get(AGENT_ID)
             app.state.agent_token = agent_token.get_secret_value() if agent_token else None
+            state_feed, feed_tasks = start_testnet_feed(resolved, service)
+            app.state.state_feed = state_feed
             tasks = [
                 asyncio.create_task(service.decision_log.run()),
                 asyncio.create_task(publish_state(service)),
@@ -434,7 +435,7 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
                 *replay_tasks,
                 *live_tasks,
                 *([asyncio.create_task(keeper.run())] if keeper is not None else []),
-                *start_testnet_feed(resolved, service),
+                *feed_tasks,
                 *seed_live_stress(service, watcher),
             ]
             stack.push_async_callback(_stop_tasks, tasks)

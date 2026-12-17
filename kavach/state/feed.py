@@ -4,13 +4,18 @@ Private socket: ``orders`` (open/closed bookkeeping) and ``v2/user_trades`` (fil
 order it was). Public socket: ``mark_price`` and ``ticker`` (marks, option delta, mark IV). Every message also proves
 the feed is alive for the staleness guard. Fills of orders KAVACH did not place (for example from Delta's web UI) go to
 a default principal, so the account's exposure is never invisible to the gate.
+
+The feed is supervised: a failed start-up seed (a refused key or IP, a network error) or a socket that stops is retried
+for as long as the server runs, and until it runs again the state is stale, so the gate refuses new risk meanwhile.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+import time
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -21,6 +26,31 @@ from kavach.delta.ws import DeltaWS
 from kavach.state.cache import StateCache
 
 log = logging.getLogger("kavach.feed")
+
+RETRY_SECONDS = (5.0, 10.0, 30.0, 60.0)
+STEADY_SECONDS = 120.0  # a run that lasted this long retries from the shortest wait again
+
+
+@dataclass(frozen=True)
+class FeedHealth:
+    """What the console shows about the gate's own feed: following it since when, or why it stopped and when the
+    next try is due."""
+
+    following: bool = False
+    since: float | None = None
+    error: str | None = None
+    failures: int = 0
+    retry_at: float | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def describe(exc: BaseException) -> str:
+    """The kind of failure and Delta's code (such as ip_not_whitelisted_for_api_key), short enough for a public page
+    and free of URLs; the server log keeps the full message."""
+    code = getattr(exc, "code", None)
+    return f"{type(exc).__name__} ({code})" if code else type(exc).__name__
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -53,9 +83,19 @@ def market_symbols(products: Iterable[Product], underlyings: Sequence[str]) -> t
 
 
 class DeltaStateFeed:
-    def __init__(self, cache: StateCache, *, default_principal: str) -> None:
+    def __init__(
+        self,
+        cache: StateCache,
+        *,
+        default_principal: str,
+        clock: Callable[[], float] = time.time,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
         self._cache = cache
         self._default = default_principal
+        self._clock = clock
+        self._sleep = sleep
+        self.health = FeedHealth()
 
     def handle(self, message: Mapping[str, Any]) -> None:
         kind = message.get("type")
@@ -111,8 +151,54 @@ class DeltaStateFeed:
         return count
 
     async def run(self, *sockets: DeltaWS) -> None:
+        """Follow the sockets until one stops, then stop them all and raise why. Prices from the public socket alone
+        must not keep the state fresh while the private one, which brings the fills, is down: the state goes stale
+        instead, and the gate refuses new risk until :meth:`follow` starts the feed again."""
+
         async def consume(ws: DeltaWS) -> None:
             async for message in ws.messages():
                 self.handle(message)
 
-        await asyncio.gather(*(consume(ws) for ws in sockets))
+        if not sockets:
+            return
+        tasks = [asyncio.create_task(consume(ws)) for ws in sockets]
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        for task in done:
+            error = None if task.cancelled() else task.exception()
+            if error is not None:
+                raise error
+
+    async def follow(
+        self,
+        rest: DeltaRest,
+        *sockets: DeltaWS,
+        retry: Sequence[float] = RETRY_SECONDS,
+        steady: float = STEADY_SECONDS,
+    ) -> None:
+        """Seed from REST, then follow the sockets; when either step fails (a refused key or IP, a network error, a
+        socket that stops), wait and do both again, for as long as the server runs. Nothing is trusted before a run
+        is seeded, so a failed start leaves the state stale (the gate fails safe) rather than half-known, and the gate
+        recovers by itself once Delta answers again, for example after the machine's IP is whitelisted."""
+        attempt = 0
+        while True:
+            started = self._clock()
+            try:
+                seeded = await self.seed(rest)
+                self.health = FeedHealth(following=True, since=self._clock(), failures=self.health.failures)
+                log.info("state seeded with %d positions; following the sockets", seeded)
+                await self.run(*sockets)
+                error, detail = "a socket closed", "a socket closed"
+            except Exception as exc:  # retried below; meanwhile the state goes stale and the gate fails safe
+                error, detail = describe(exc), f"{type(exc).__name__}: {exc}"
+            if self._clock() - started >= steady:
+                attempt = 0
+            wait = retry[min(attempt, len(retry) - 1)]
+            attempt += 1
+            self.health = FeedHealth(error=error, failures=self.health.failures + 1, retry_at=self._clock() + wait)
+            log.warning("state feed stopped (%s); starting it again in %.0f s", detail, wait)
+            await self._sleep(wait)
