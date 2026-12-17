@@ -1,7 +1,8 @@
 // The console's frame: the sidebar (navigation, environment, kill switch), the top bar (live prices, clock, order
 // ticket) and the page.
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { ist, pct, postJSON, price } from "../api";
+import { getJSON, ist, ownerPin, pct, postJSON, price, setOwnerPin } from "../api";
+import { CodeAction } from "../components/CodeAction";
 import { Icon } from "../components/icons";
 import { useLive, useModes, VENUES } from "../live";
 import { go } from "../router";
@@ -71,6 +72,105 @@ function Clock() {
   return <span className="mono text-[0.85rem] tabular-nums">{ist(now / 1000, true)} IST</span>;
 }
 
+/** Owner mode on a public link: the team's PIN unlocks owner actions in this tab, and Reset demo puts the shared demo
+ * back to a clean state between visitors (it also asks for the 2FA code). Hidden when the server has no PIN set. */
+function OwnerMode() {
+  const { status, notify, refresh } = useLive();
+  const [open, setOpen] = useState(false);
+  const [pin, setPin] = useState("");
+  const [unlocked, setUnlocked] = useState<boolean | null>(null);
+  if (!status?.owner_pin) return null;
+  const owner = unlocked ?? (Boolean(status.owner) && Boolean(ownerPin()));
+  const unlock = async () => {
+    setOwnerPin(pin.trim());
+    setPin("");
+    setOpen(false);
+    const fresh = await getJSON<any>("/kavach/console/status").catch(() => null);
+    if (fresh?.owner) {
+      setUnlocked(true);
+      notify("Owner mode on in this tab: owner actions now send your PIN.");
+    } else {
+      setOwnerPin(null);
+      setUnlocked(false);
+      notify("That PIN is not right. Five wrong tries lock owner actions for ten minutes.");
+    }
+    refresh();
+  };
+  const lock = () => {
+    setOwnerPin(null);
+    setUnlocked(false);
+    notify("Owner mode off.");
+    refresh();
+  };
+  if (owner) {
+    return (
+      <div className="mb-2 rounded-xl border border-[var(--line)] bg-[rgba(46,160,67,0.08)] p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[0.8rem] font-bold text-[var(--good)]">
+            <Icon name="lock" size={13} /> Owner mode
+          </span>
+          <button className="btn btn-sm" onClick={lock}>
+            Exit
+          </button>
+        </div>
+        <div className="mt-2">
+          <CodeAction
+            label="Reset demo"
+            tone="plain"
+            onSubmit={async (code) => {
+              const r = await postJSON("/kavach/console/reset", { code });
+              refresh();
+              return r.status === 200
+                ? "Reset: desk and replay stopped, orders cancelled, every key Normal."
+                : `Refused: ${r.data?.error?.message ?? r.data?.error?.code ?? r.status}`;
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      <button className="btn mb-2 w-full justify-center" onClick={() => setOpen(true)} title="Owner actions need the team's PIN">
+        <Icon name="lock" size={15} /> Owner mode
+      </button>
+      {open ? (
+        <>
+          <div className="scrim" onClick={() => setOpen(false)} />
+          <div className="modal p-5" role="dialog" aria-label="Owner mode">
+            <h3 className="text-lg font-bold">Owner mode</h3>
+            <p className="muted mt-1 text-sm leading-relaxed">
+              This link is shared by every visitor, so freezing or resuming keys, editing lanes, approvals and Reset demo
+              need the team's PIN. Checking, placing and cancelling orders, the sample desk and the replays are open to
+              everyone.
+            </p>
+            <input
+              className="field mt-4 w-full"
+              type="password"
+              inputMode="numeric"
+              autoFocus
+              placeholder="Owner PIN"
+              value={pin}
+              onChange={(e) => setPin(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && pin.trim()) void unlock();
+              }}
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button className="btn" onClick={() => setOpen(false)}>
+                Cancel
+              </button>
+              <button className="btn btn-primary" disabled={!pin.trim()} onClick={() => void unlock()}>
+                <Icon name="lock" size={15} /> Unlock
+              </button>
+            </div>
+          </div>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 function KillSwitch() {
   const { keys, notify, refresh } = useLive();
   const modes = useModes();
@@ -82,7 +182,9 @@ function KillSwitch() {
       keys.map((k) => postJSON(`/kavach/keys/${k.id}/mode`, { mode: "FROZEN_2FA", cause: "owner paused all trading" })),
     );
     const ok = results.filter((r) => r.status === 200).length;
-    notify(`Paused ${ok} of ${keys.length} keys: their risky orders are cancelled. Resume each with your 2FA code.`);
+    const locked = results.find((r) => r.status === 403 || r.status === 429)?.data?.error?.message;
+    if (!ok && locked) notify(locked);
+    else notify(`Paused ${ok} of ${keys.length} keys: their risky orders are cancelled. Resume each with your 2FA code.`);
     refresh();
   };
   return (
@@ -164,6 +266,7 @@ function Sidebar({ path }: { path: string }) {
           <div className="faint mt-0.5 text-[0.74rem] leading-snug">{venue.detail}</div>
           {!state.connected ? <div className="mt-1 text-[0.74rem] font-semibold text-[var(--warning)]">Reconnecting to the server…</div> : null}
         </div>
+        <OwnerMode />
         <KillSwitch />
       </div>
     </aside>

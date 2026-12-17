@@ -152,7 +152,7 @@ export const AgentPanel = memo(function AgentPanel({
                   label="Approve"
                   onSubmit={async (code) => {
                     const r = await postJSON(`/kavach/approvals/${a.id}`, { code, approve: true });
-                    return r.status < 300 ? "approved" : `refused: ${r.data?.error?.code ?? r.status}`;
+                    return r.status < 300 ? "approved" : `refused: ${r.data?.error?.message ?? r.data?.error?.code ?? r.status}`;
                   }}
                 />
                 <button className="btn btn-sm" onClick={() => void postJSON(`/kavach/approvals/${a.id}`, { approve: false })}>

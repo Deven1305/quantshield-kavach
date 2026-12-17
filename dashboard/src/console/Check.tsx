@@ -451,7 +451,7 @@ export function Check() {
                       ? `accepted by ${venue?.label ?? "the venue"}, order ${sent.response?.result?.id} (${sent.response?.result?.state}).`
                       : sent.status === 403
                         ? `blocked by KAVACH (${(sent.response?.error?.reasons ?? []).map(reasonLabel).join(", ")}).`
-                        : `HTTP ${sent.status}: ${sent.response?.error?.code ?? sent.response?.error?.message ?? "not sent"}.`}
+                        : `HTTP ${sent.status}: ${sent.response?.error?.message ?? sent.response?.error?.code ?? "not sent"}.`}
                   </div>
                 ) : null}
                 {result.what_if ? (

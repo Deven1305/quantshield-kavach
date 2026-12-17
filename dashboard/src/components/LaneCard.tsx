@@ -51,7 +51,7 @@ export const LaneCard = memo(function LaneCard() {
             onSubmit={async (code) => {
               const r = await postJSON(`/kavach/lanes/${RIYA}/approve`, { version: card.version, code });
               await load();
-              return r.status === 200 ? "approved: the gate enforces it now" : `refused: ${r.data?.error?.code ?? r.status}`;
+              return r.status === 200 ? "approved: the gate enforces it now" : `refused: ${r.data?.error?.message ?? r.data?.error?.code ?? r.status}`;
             }}
           />
         ) : null}

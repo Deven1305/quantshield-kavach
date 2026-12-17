@@ -6,8 +6,34 @@ export const TOPICS = [
   "market",
 ] as const;
 
+// Owner mode on a public link: the team's PIN, kept for this tab only and sent with every call. The server checks it
+// for owner actions (a key's mode, lanes, approvals, Reset demo); everything else ignores it.
+const OWNER_PIN_KEY = "kavach-owner-pin";
+
+export function ownerPin(): string | null {
+  try {
+    return window.sessionStorage.getItem(OWNER_PIN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setOwnerPin(pin: string | null): void {
+  try {
+    if (pin) window.sessionStorage.setItem(OWNER_PIN_KEY, pin);
+    else window.sessionStorage.removeItem(OWNER_PIN_KEY);
+  } catch {
+    // storage blocked: Owner mode simply stays off
+  }
+}
+
+function withOwner(headers: Record<string, string> = {}): Record<string, string> {
+  const pin = ownerPin();
+  return pin ? { ...headers, "kavach-owner-pin": pin } : headers;
+}
+
 export async function getJSON<T>(path: string): Promise<T> {
-  const response = await fetch(path);
+  const response = await fetch(path, { headers: withOwner() });
   if (!response.ok) throw new Error(`${path}: ${response.status}`);
   return (await response.json()) as T;
 }
@@ -15,7 +41,7 @@ export async function getJSON<T>(path: string): Promise<T> {
 export async function postJSON(path: string, body: unknown): Promise<{ status: number; data: any }> {
   const response = await fetch(path, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: withOwner({ "content-type": "application/json" }),
     body: JSON.stringify(body),
   });
   let data: any = null;

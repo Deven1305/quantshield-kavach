@@ -46,7 +46,7 @@ export function Portfolio() {
       return;
     }
     const r = await postJSON("/kavach/console/cancel", { principal: o.principal, id: o.id, product_id: o.product_id });
-    notify(r.data?.status === 200 ? `Order ${o.id} cancelled` : `Cancel refused: ${r.data?.response?.error?.code ?? r.status}`);
+    notify(r.data?.status === 200 ? `Order ${o.id} cancelled` : `Cancel refused: ${r.data?.error?.message ?? r.data?.response?.error?.code ?? r.status}`);
     refresh();
   };
 
