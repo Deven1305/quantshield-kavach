@@ -120,6 +120,8 @@ class Watcher:
             "forecaster": f.name if f is not None else "ewma",
             "toto_active": bool(f is not None and f.primary_active),
             "forecaster_note": f.reason if f is not None else "",
+            "forecaster_model": f.model_label if f is not None else "EWMA (Toto loading)",
+            "toto_restarts": f.restarts if f is not None else 0,
             "keys": sorted(self.latest),
             "stress": self.latest_stress.as_dict() if self.latest_stress else None,
         }

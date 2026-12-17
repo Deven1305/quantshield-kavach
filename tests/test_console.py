@@ -69,6 +69,7 @@ async def test_console_on_a_dry_run_server(tmp_path):
             status = (await client.get("/kavach/console/status", headers=ADMIN)).json()
             assert status["venue"] == "dry-run" and status["prices"] is None and status["owner_2fa"] is False
             assert status["collar_bps"] == 200
+            assert status["drift"]["model"] in {"Toto 2", "EWMA", "EWMA fallback", "EWMA (Toto loading)"}
             assert (await client.get("/kavach/market", headers=ADMIN)).json()["quotes"] == []
             assert (await client.get("/kavach/account", headers=ADMIN)).json() == {
                 "venue": "dry-run",

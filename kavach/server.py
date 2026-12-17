@@ -269,9 +269,20 @@ def build_notifier(settings: Settings) -> ConsoleNotifier:
     return ConsoleNotifier()
 
 
-async def load_forecaster(watcher: Watcher, kind: str) -> None:
-    """Toto takes seconds to load: it loads off the event loop while the watch runs on the EWMA."""
-    watcher.set_forecaster(await asyncio.to_thread(build_forecaster, kind))
+async def load_forecaster(
+    watcher: Watcher, kind: str, *, forecast_budget: float = 30.0, retry_every: float = 60.0
+) -> None:
+    """Toto takes seconds to load: it loads off the event loop while the watch runs on the EWMA. Then, whenever it has
+    fallen back to the EWMA (a stalled worker on a busy laptop), a fresh worker is tried every ``retry_every`` seconds,
+    also off the event loop, so one slow moment never switches the model off for the rest of the day."""
+    forecaster = await asyncio.to_thread(build_forecaster, kind, timeout=forecast_budget)
+    watcher.set_forecaster(forecaster)
+    if not forecaster.can_restart:
+        return
+    while True:
+        await asyncio.sleep(retry_every)
+        if not forecaster.primary_active:
+            await asyncio.to_thread(forecaster.try_restart)
 
 
 def seed_live_stress(service: GatewayService, watcher: Watcher, *, hours: int = 26) -> list[asyncio.Task[None]]:
@@ -407,7 +418,14 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
                 asyncio.create_task(service.decision_log.run()),
                 asyncio.create_task(publish_state(service)),
                 asyncio.create_task(watcher.run(speed=speed)),
-                asyncio.create_task(load_forecaster(watcher, resolved.forecaster)),
+                asyncio.create_task(
+                    load_forecaster(
+                        watcher,
+                        resolved.forecaster,
+                        forecast_budget=resolved.forecaster_timeout_seconds,
+                        retry_every=resolved.forecaster_retry_seconds,
+                    )
+                ),
                 asyncio.create_task(ladder.run(speed=speed)),
                 asyncio.create_task(observe_herd(radar, speed=speed)),
                 asyncio.create_task(alerts.run()),

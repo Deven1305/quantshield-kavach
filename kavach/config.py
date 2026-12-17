@@ -103,6 +103,9 @@ class Settings(BaseSettings):
     inr_per_usd: float = 85.0
     replay_speed: int = 60
     forecaster: Literal["toto", "ewma"] = "toto"
+    # Toto's time budget for one forecast, and how often to try a fresh worker after it fell back to the EWMA.
+    forecaster_timeout_seconds: float = Field(default=30.0, gt=0, le=600)
+    forecaster_retry_seconds: float = Field(default=60.0, ge=10, le=3600)
     # Drift watch: the owner's false-alarm budget per key per tick (one tick a second: 0.001 is about 3.6 nudges an
     # hour on normal flow) and the detector that turns forecast errors into p-values.
     kavach_watch_alpha: float = Field(default=0.001, gt=0, lt=0.5)
