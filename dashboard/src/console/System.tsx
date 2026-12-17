@@ -12,6 +12,27 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+/** The gate's own data, which the display prices above can hide: on testnet it comes from KAVACH's own feed. */
+function GateData({ gate }: { gate: any }) {
+  if (!gate) return <>–</>;
+  if (gate.stale) return <Pill tone="critical">stale: new risk refused</Pill>;
+  return <Pill tone="good">fresh</Pill>;
+}
+
+function GateFeed({ feed }: { feed: any }) {
+  if (feed.following) return <span>following since {ist(feed.since, true)} IST</span>;
+  const wait = feed.retry_at ? Math.max(0, Math.round(feed.retry_at - Date.now() / 1000)) : null;
+  return (
+    <span>
+      <Pill tone="warning">restarting</Pill>
+      <span className="faint mt-1 block text-xs font-normal">
+        {feed.error ?? "stopped"}
+        {wait !== null ? ` · next try in ${wait} s` : ""}
+      </span>
+    </span>
+  );
+}
+
 export function System() {
   const { state, status, ladder, keys } = useLive();
   const metrics = state.metrics ?? {};
@@ -35,6 +56,14 @@ export function System() {
         <Row label="Age">{age !== null && age !== undefined ? <Pill tone={age < 6 ? "good" : "warning"}>{age} s</Pill> : "–"}</Row>
         <Row label="Failed polls">{state.market?.errors ?? 0}</Row>
         <Row label="Stale keys">{state.staleKeys ?? "–"}</Row>
+        <Row label="Gate's own data">
+          <GateData gate={status?.gate} />
+        </Row>
+        {status?.gate?.feed ? (
+          <Row label="Gate's own feed">
+            <GateFeed feed={status.gate.feed} />
+          </Row>
+        ) : null}
         <Row label="If prices stop">new risk is refused after a few seconds; exits still pass</Row>
       </Card>
       <Card icon="timer" title="Gate latency" subtitle="Measured on every decision, in this process.">
