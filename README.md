@@ -109,7 +109,11 @@ uv run python -m kavach.tools.serve --tunnel none   # builds the console, starts
 - **Real testnet orders:** create a key at demo.delta.exchange (API Keys, Trading permission, your IP whitelisted).
   Put it in `.env` as `DELTA_API_KEY` and `DELTA_API_SECRET`.
 - **Check a key:** `uv run python -m kavach.tools.check_keys`. It never prints a secret.
-- **Public link:** drop `--tunnel none` and the launcher opens a Tailscale Funnel (or a Cloudflare tunnel).
+- **Public link:** drop `--tunnel none` and the launcher opens a Tailscale Funnel (or a Cloudflare tunnel). Every 30 s
+  it also checks that the web app and the link still answer: it restarts a hung server and re-opens a dead tunnel.
+- **Owner PIN:** with `KAVACH_OWNER_PIN` set (setup_env fills it in), anyone can check, place and cancel orders, run
+  the desk and the replays, within limits that all visitors share. Freezing, resuming, lanes, approvals and **Reset
+  demo** need **Owner mode** (bottom left of the console) and the PIN.
 - **Tests:** `uv run pytest -q`. The full crash replay: `uv run pytest -m replay`.
 
 ## Why Delta would ship it
