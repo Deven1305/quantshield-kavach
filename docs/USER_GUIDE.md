@@ -134,7 +134,9 @@ level and how close it is to its limits, why orders were refused, the latest ale
 **Crash replays** runs three real-world incidents inside the server, against the same gate, ladder and alerts as live
 trading. Nothing reaches an exchange:
 1. **The 10 Oct 2025 crash:** the same options-selling bot on Delta's real BTC prices, with and without KAVACH;
-2. **A poisoned AI agent:** an agent reads a fake news story and tries to trade on it;
+2. **A poisoned AI agent:** an agent reads a fake news story and tries to trade on it. KAVACH refuses the 25x leverage
+   and the short in a coin the agent never traded, freezes the agent's key as a leaked key, and holds close-all for the
+   owner's 2FA. The key stays frozen until the owner resumes it or presses Reset demo;
 3. **A Marketplace strategy breaks its mandate:** a copied strategy tries to trade outside what its subscribers
    signed up for.
 
