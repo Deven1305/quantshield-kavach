@@ -20,9 +20,15 @@ FAKE_WORKER = textwrap.dedent(
     """
     import json, sys, time
     print(json.dumps({"ready": True, "model": "stand-in", "load_ms": 1.0}), flush=True)
+    first = True
     for line in sys.stdin:
         request = json.loads(line)
         horizon = request["horizon"]
+        if first and "--slow-first" in sys.argv:
+            time.sleep(1.5)  # a slow first call, like a model's lazy set-up on a busy laptop
+        if first and "--dead-first" in sys.argv:
+            sys.exit(4)
+        first = False
         if horizon == 99:
             print(json.dumps({"error": "boom"}), flush=True)
             continue
@@ -148,3 +154,83 @@ def test_one_step_bands_match_the_forecaster_tick_by_tick():
         assert np.allclose(p50[..., t], f.p50[..., 0]) and np.allclose(p10[..., t], f.p10[..., 0])
         assert np.allclose(p90[..., t], f.p90[..., 0])
     assert np.isnan(p50[..., 0]).all()
+
+
+def test_a_slow_first_forecast_is_absorbed_by_the_warm_up(tmp_path):
+    script = tmp_path / "worker.py"
+    script.write_text(FAKE_WORKER, encoding="utf-8")
+    toto = TotoWorkerForecaster(command=[sys.executable, str(script), "--slow-first"], timeout=1.0, load_timeout=20)
+    try:
+        toto.start()  # the warm-up takes 1.5 s, more than one forecast's budget, and still passes
+        assert toto.forecast(np.zeros((1, 2, 5)), horizon=3).p50.shape == (1, 2, 3)
+    finally:
+        toto.close()
+
+
+def test_a_worker_that_dies_on_its_warm_up_is_unavailable(tmp_path):
+    script = tmp_path / "worker.py"
+    script.write_text(FAKE_WORKER, encoding="utf-8")
+    toto = TotoWorkerForecaster(command=[sys.executable, str(script), "--dead-first"], timeout=1.0, load_timeout=20)
+    with pytest.raises(ForecasterUnavailable, match="warm-up"):
+        toto.start()
+
+
+def test_toto_is_restarted_after_a_fallback():
+    context = np.ones((1, 2, 20))
+    attempts = []
+
+    def restart():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ForecasterUnavailable("still loading")
+        return Flaky()
+
+    chosen = FallbackForecaster(Flaky(fail=True), EwmaForecaster(), restart=restart)
+    assert chosen.model_label == "Toto 2" and chosen.can_restart
+    assert chosen.forecast(context, 1).model == "ewma" and chosen.model_label == "EWMA fallback"
+    assert chosen.try_restart() is False and "restart 1 failed" in chosen.reason  # still down: says why
+    assert chosen.try_restart() is True and chosen.primary_active and chosen.reason == ""
+    assert chosen.restarts == 1 and chosen.attempts == 2
+    assert chosen.forecast(context, 1).model == "toto"
+    assert chosen.try_restart() is False  # nothing to restart while it serves
+
+
+def test_without_toto_installed_there_is_nothing_to_restart(tmp_path):
+    chosen = build_forecaster("toto", worker_dir=tmp_path)
+    assert not chosen.can_restart and chosen.try_restart() is False and chosen.model_label == "EWMA fallback"
+    configured = build_forecaster("ewma")
+    assert not configured.can_restart and configured.model_label == "EWMA"
+
+
+async def test_the_server_retries_toto_until_it_is_back(monkeypatch):
+    import asyncio
+
+    from kavach import server
+
+    tries = []
+
+    def restart():
+        tries.append(1)
+        if len(tries) < 2:
+            raise ForecasterUnavailable("busy")
+        return Flaky()
+
+    chosen = FallbackForecaster(None, EwmaForecaster(), reason="slow start", restart=restart)
+    monkeypatch.setattr(server, "build_forecaster", lambda kind, timeout: chosen)
+
+    class Watch:
+        forecaster = None
+
+        def set_forecaster(self, f):
+            self.forecaster = f
+
+    watch = Watch()
+    task = asyncio.create_task(server.load_forecaster(watch, "toto", forecast_budget=30, retry_every=0.01))
+    try:
+        for _ in range(500):
+            if chosen.primary_active:
+                break
+            await asyncio.sleep(0.01)
+        assert watch.forecaster is chosen and chosen.primary_active and chosen.restarts == 1
+    finally:
+        task.cancel()

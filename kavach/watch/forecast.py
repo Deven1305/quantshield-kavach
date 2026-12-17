@@ -6,7 +6,9 @@ Two forecasters share one interface:
   torch and pandas-2 stack never load into the server and a slow model can never stall the order path.
 
 ``FallbackForecaster`` serves Toto while it is healthy and switches to the EWMA, logging why, when Toto is not
-installed, fails, or keeps missing its time budget. A broken model must never stop the watch.
+installed, fails, or keeps missing its time budget. A broken model must never stop the watch. A fallback is not for
+good: while Toto is installed, the server tries a fresh worker every minute (``try_restart``), so one slow moment on a
+busy laptop cannot switch the model off for the rest of a demo.
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ log = logging.getLogger("kavach.watch.forecast")
 
 WORKER_DIR = REPO_ROOT / "forecast_worker"
 DEFAULT_TOTO_MODEL = "Datadog/Toto-2.0-4m"
+DEFAULT_TIMEOUT_SECONDS = 30.0  # one forecast: a batch takes 37 to 160 ms on a laptop CPU, so 30 s is a stall
+DEFAULT_LOAD_TIMEOUT_SECONDS = 120.0  # loading the model and the warm-up forecast
 Z90 = 1.2815515655446004  # standard normal 0.9 quantile
 MAD_TO_SIGMA = 1.2533141373155003  # sqrt(pi / 2): sigma of a normal from its mean absolute deviation
 
@@ -154,8 +158,8 @@ class TotoWorkerForecaster:
         command: list[str] | None = None,
         threads: int = 4,
         context: int = 512,
-        timeout: float = 10.0,
-        load_timeout: float = 120.0,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        load_timeout: float = DEFAULT_LOAD_TIMEOUT_SECONDS,
         popen: Callable[..., Any] = subprocess.Popen,
     ) -> None:
         self.model_id = model_id
@@ -234,29 +238,44 @@ class TotoWorkerForecaster:
             self.close()
             raise ForecasterUnavailable(f"the Toto worker did not start: {ready}")
         log.info("Toto worker ready: %s, loaded in %s ms", ready.get("model"), ready.get("load_ms"))
+        self._warm_up()
         return ready
 
+    def _warm_up(self) -> None:
+        """One forecast before the first real one, under the load timeout. The first call into the model pays for its
+        lazy set-up (memory, threads), and on a busy laptop that once took longer than a forecast's time budget."""
+        probe = np.tile(np.linspace(0.0, 1.0, 64), (2, 3, 1))  # (series, features, time), any shape will do
+        try:
+            self._request(probe, 10, self._load_timeout)
+        except ForecasterError as exc:
+            raise ForecasterUnavailable(f"the Toto worker did not answer its warm-up forecast: {exc}") from exc
+
     def forecast(self, context: np.ndarray, horizon: int) -> Forecast:
+        window = np.asarray(context, dtype=float)[..., -self._context :]
+        reply, elapsed = self._request(window, horizon, self._timeout)
+        quantiles = [np.asarray(reply[k], dtype=float) for k in ("p10", "p50", "p90")]
+        expected = (*window.shape[:-1], horizon)
+        if any(q.shape != expected for q in quantiles):
+            raise ForecasterError(f"Toto worker replied with shape {quantiles[1].shape}, expected {expected}")
+        return Forecast(*quantiles, model=self.model_id, elapsed_ms=elapsed)
+
+    def _request(self, window: np.ndarray, horizon: int, timeout: float) -> tuple[dict[str, Any], float]:
+        """Send one forecast request and read its reply within ``timeout`` seconds: (reply, elapsed ms)."""
         if self._proc is None:
             raise ForecasterError("the Toto worker is not running")
-        window = np.asarray(context, dtype=float)[..., -self._context :]
         with self._lock:  # one request in flight: replies come back in order
             started = time.perf_counter()
             try:
                 self._proc.stdin.write(json.dumps({"target": _jsonable(window), "horizon": horizon}) + "\n")
                 self._proc.stdin.flush()
-                reply = self._read(self._timeout)
+                reply = self._read(timeout)
             except (ForecasterError, OSError) as exc:
                 self.close()  # a late reply would be read as the answer to the next request: stop the worker
                 raise ForecasterError(str(exc)) from exc
             elapsed = (time.perf_counter() - started) * 1000
         if "error" in reply:
             raise ForecasterError(f"Toto worker: {reply['error']}")
-        quantiles = [np.asarray(reply[k], dtype=float) for k in ("p10", "p50", "p90")]
-        expected = (*window.shape[:-1], horizon)
-        if any(q.shape != expected for q in quantiles):
-            raise ForecasterError(f"Toto worker replied with shape {quantiles[1].shape}, expected {expected}")
-        return Forecast(*quantiles, model=self.model_id, elapsed_ms=elapsed)
+        return reply, elapsed
 
     def close(self) -> None:
         proc, self._proc = self._proc, None
@@ -270,7 +289,8 @@ class TotoWorkerForecaster:
 
 
 class FallbackForecaster:
-    """Toto while it is healthy, the EWMA otherwise."""
+    """Toto while it is healthy, the EWMA otherwise. With a ``restart`` factory (Toto is installed), a fallback is
+    temporary: ``try_restart`` starts a fresh primary, and the server calls it every minute while on the EWMA."""
 
     def __init__(
         self,
@@ -280,13 +300,17 @@ class FallbackForecaster:
         budget_ms: float = 2000.0,
         strikes: int = 3,
         reason: str = "",
+        restart: Callable[[], Forecaster] | None = None,
     ) -> None:
         self._primary = primary
         self._fallback = fallback
         self._budget_ms = budget_ms
         self._strikes = strikes
         self._slow = 0
+        self._restart = restart
         self.reason = reason if primary is None else ""
+        self.restarts = 0  # times Toto came back after a fallback
+        self.attempts = 0  # restart attempts, successful or not
 
     @property
     def name(self) -> str:
@@ -296,13 +320,44 @@ class FallbackForecaster:
     def primary_active(self) -> bool:
         return self._primary is not None
 
+    @property
+    def can_restart(self) -> bool:
+        return self._restart is not None
+
+    @property
+    def model_label(self) -> str:
+        """What the console shows: the model serving the drift watch right now."""
+        if self._primary is not None:
+            return "Toto 2"
+        return "EWMA fallback" if self._restart is not None or self.reason != "FORECASTER=ewma" else "EWMA"
+
     def _disable(self, reason: str) -> None:
-        log.warning("forecaster %s disabled, using the EWMA from now on: %s", self.name, reason)
+        then = "retrying every minute" if self._restart is not None else "from now on"
+        log.warning("forecaster %s disabled, using the EWMA %s: %s", self.name, then, reason)
         primary, self._primary = self._primary, None
         self.reason = reason
         close = getattr(primary, "close", None)
         if close is not None:
             close()
+
+    def try_restart(self) -> bool:
+        """Start a fresh primary while on the fallback; True when it is serving again. It blocks while the model loads
+        and warms up, so call it off the event loop. Forecasts keep coming from the EWMA meanwhile."""
+        if self._primary is not None or self._restart is None:
+            return False
+        self.attempts += 1
+        try:
+            primary = self._restart()
+        except Exception as exc:  # still down: stay on the EWMA and say why
+            self.reason = f"restart {self.attempts} failed: {type(exc).__name__}: {exc}"
+            log.warning("forecaster restart failed, staying on the EWMA: %s", exc)
+            return False
+        self._slow = 0
+        self.reason = ""
+        self.restarts += 1
+        self._primary = primary  # one assignment: the watch reads it on its next tick
+        log.info("forecaster %s is back after a restart (%d so far)", primary.name, self.restarts)
+        return True
 
     def forecast(self, context: np.ndarray, horizon: int) -> Forecast:
         if self._primary is not None:
@@ -333,16 +388,26 @@ def build_forecaster(
     model_id: str = DEFAULT_TOTO_MODEL,
     worker_dir: Path = WORKER_DIR,
     ewma_halflife: float = 60.0,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    load_timeout: float = DEFAULT_LOAD_TIMEOUT_SECONDS,
 ) -> FallbackForecaster:
-    """The forecaster FORECASTER asks for; Toto falls back to the EWMA when it cannot start. Blocks while Toto loads,
-    so call it off the event loop."""
+    """The forecaster FORECASTER asks for; Toto falls back to the EWMA when it cannot start. While Toto is installed the
+    fallback can restart it. Blocks while Toto loads, so call it off the event loop."""
     ewma = EwmaForecaster(ewma_halflife)
     if kind != "toto":
         return FallbackForecaster(None, ewma, reason="FORECASTER=ewma")
-    toto = TotoWorkerForecaster(model_id=model_id, worker_dir=worker_dir)
-    try:
+
+    def start_toto() -> TotoWorkerForecaster:
+        toto = TotoWorkerForecaster(
+            model_id=model_id, worker_dir=worker_dir, timeout=timeout, load_timeout=load_timeout
+        )
         toto.start()
+        return toto
+
+    restart = start_toto if _venv_python(worker_dir).exists() else None  # not installed: nothing to retry
+    try:
+        toto = start_toto()
     except ForecasterUnavailable as exc:
-        log.warning("Toto unavailable, using the EWMA: %s", exc)
-        return FallbackForecaster(None, ewma, reason=str(exc))
-    return FallbackForecaster(toto, ewma)
+        log.warning("Toto unavailable, using the EWMA%s: %s", " for now" if restart else "", exc)
+        return FallbackForecaster(None, ewma, reason=str(exc), restart=restart)
+    return FallbackForecaster(toto, ewma, restart=restart)
