@@ -1,6 +1,7 @@
 import { memo, useMemo, useState } from "react";
 import { Area, CartesianGrid, ComposedChart, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ist } from "../api";
+import { useLive } from "../live";
 import type { WatchPoint } from "../store";
 import { C, axisTick, tooltipStyle } from "./colours";
 import { Card, Empty, Pill } from "./ui";
@@ -17,6 +18,20 @@ const FEATURES: [string, string][] = [
 function fmtP(p: number | null | undefined): string {
   if (p === null || p === undefined) return "calibrating";
   return p < 0.001 ? p.toExponential(1) : p.toFixed(3);
+}
+
+/** Which model draws the forecast band: Toto 2 when its worker is healthy, the EWMA while it restarts. */
+function ModelPill() {
+  const drift = useLive().status?.drift as { model?: string; toto_active?: boolean; note?: string; restarts?: number } | null | undefined;
+  if (!drift?.model) return null;
+  const note = drift.toto_active
+    ? `Datadog's Toto 2 forecasts each key's behaviour${drift.restarts ? ` (restarted ${drift.restarts}x after a stall)` : ""}.`
+    : `The EWMA serves the band while Toto restarts${drift.note ? `: ${drift.note}` : ""}.`;
+  return (
+    <Pill tone={drift.toto_active ? "good" : "warning"} icon={drift.toto_active ? "check" : "hourglass"} title={note}>
+      Model: {drift.model}
+    </Pill>
+  );
 }
 
 export const DriftPanel = memo(function DriftPanel({ watch }: { watch: Record<string, WatchPoint[]> }) {
@@ -46,13 +61,16 @@ export const DriftPanel = memo(function DriftPanel({ watch }: { watch: Record<st
       title="Drift watch"
       subtitle="Each key's behaviour against its own forecast band, and a conformal p-value against the owner's false-alarm budget (alpha)."
       right={
-        keys.length ? (
-          <select className="select" value={key} onChange={(e) => setChosen(e.target.value)} aria-label="key">
-            {keys.map((k) => (
-              <option key={k}>{k}</option>
-            ))}
-          </select>
-        ) : null
+        <div className="flex items-center gap-2">
+          <ModelPill />
+          {keys.length ? (
+            <select className="select" value={key} onChange={(e) => setChosen(e.target.value)} aria-label="key">
+              {keys.map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          ) : null}
+        </div>
       }
     >
       {!key ? (
