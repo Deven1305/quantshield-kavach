@@ -52,6 +52,29 @@ function Answer({ step }: { step: Row }) {
       </Pill>
     );
   }
+  if (status === "error") {
+    // The call failed before any decision (for example a product the venue does not know): never show it as allowed.
+    const code = answer.error?.code ?? (answer.http_status ? `HTTP ${answer.http_status}` : null);
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Pill tone="neutral" icon="x">
+          Not done
+        </Pill>
+        {code ? <span className="code-chip">{code}</span> : null}
+      </div>
+    );
+  }
+  if (String(step.tool).startsWith("get_")) {
+    const mark = answer && typeof answer === "object" ? answer.mark_price : null;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Pill tone="neutral" icon="check">
+          Read
+        </Pill>
+        {mark ? <span className="muted text-[0.78rem]">mark {Number(mark).toLocaleString("en-IN")}</span> : null}
+      </div>
+    );
+  }
   return (
     <Pill tone="good" icon="check">
       Allowed
