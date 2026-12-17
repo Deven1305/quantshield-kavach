@@ -32,6 +32,12 @@ TOPICS = frozenset(
     }
 )
 
+# Rare events a new dashboard gets even from before its replay window: prices, state and drift points arrive several
+# times a second, so the last few hundred events cover well under a minute, and a reloaded console would forget the
+# orders, alerts and mode changes it showed.
+KEPT_ON_REPLAY = frozenset({"decision", "ladder", "action", "alert", "approval", "mandate"})
+KEPT_COUNT = 200
+
 
 @dataclass(frozen=True)
 class Event:
@@ -70,11 +76,16 @@ class EventBus:
     def backlog(self, *, replay: int = 0, after: int | None = None) -> list[Event]:
         """What a new subscriber gets first. A dashboard that reconnects says the last ``seq`` it saw (``after``) and
         gets only what it missed; one that is new, or whose ``after`` this bus never reached (the server restarted
-        and counts from 1 again), gets the last ``replay`` events."""
+        and counts from 1 again), gets the last ``replay`` events, preceded by the last ``KEPT_COUNT`` rare events
+        (decisions, alerts, mode changes) from before them, oldest first."""
         history = list(self._history)
         if after is not None and history and after <= history[-1].seq:
             return [e for e in history if e.seq > after]
-        return history[-replay:] if replay else []
+        if not replay:
+            return []
+        recent = history[-replay:]
+        earlier = [e for e in history[: len(history) - len(recent)] if e.topic in KEPT_ON_REPLAY]
+        return earlier[-KEPT_COUNT:] + recent
 
     async def next_batch(
         self, *, replay: int = 0, after: int | None = None, wait: float = 0.0, limit: int = 500
