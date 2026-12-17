@@ -149,6 +149,19 @@ Choose the replay speed; **Stop replay** ends it.
 - Delta's rate limit;
 - the dead man's switch.
 
+**The drift model.** The drift watch panel on Guardrails shows which model draws each key's forecast band:
+- **Model: Toto 2** is Datadog's time-series model;
+- **Model: EWMA fallback** is shown while Toto restarts after a stall. The server tries Toto again every minute, and
+  the hover text says why it fell back.
+
+**Owner mode (on the public link).**
+- The link is shared by every visitor. So freezing or resuming a key, editing or approving lanes, changing a drift
+  budget, approving held actions and Reset demo need the team's PIN. Owner mode, at the bottom left, asks for it.
+- **Reset demo** also asks for the 2FA code. It stops the sample desk and the replay, cancels resting orders, puts every
+  key back to Normal and restarts the drift watch.
+- Everyone can check, place and cancel orders and run the desk and the replays, within per-minute limits that all
+  visitors share.
+
 ## 6. How to use it: six journeys
 
 ### A. Check an order (the judge's journey, two minutes)
