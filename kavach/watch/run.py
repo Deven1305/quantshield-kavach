@@ -105,6 +105,14 @@ class Watcher:
     def set_forecaster(self, forecaster: FallbackForecaster) -> None:
         self.forecaster = forecaster
 
+    def reset_drift(self) -> None:
+        """Start every key's drift detector afresh (the demo reset): each recalibrates on fresh scores, so no alarm
+        carries over from the last visitor's mistakes. Telemetry history stays, so forecasts stay sensible."""
+        self._detectors.clear()
+        self._next.clear()
+        self._toto = None
+        self.latest.clear()
+
     def seed_stress(self, closes: Iterable[tuple[float, float]]) -> None:
         """Replace the stress detector with one primed on history (minute closes before now), in one assignment, so
         old timestamps never interleave with live ticks."""

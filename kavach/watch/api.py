@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
-from kavach.gateway.app import KavachHTTPError, json_body, require_admin
+from kavach.gateway.app import KavachHTTPError, json_body, require_admin, require_owner
 from kavach.watch.log import WatchLog
 from kavach.watch.run import Watcher
 
@@ -38,7 +38,7 @@ def create_watch_router() -> APIRouter:
             return []
         return await asyncio.to_thread(log.rows, key, limit=max(1, min(limit, 7200)))
 
-    @router.post("/{key}/alpha")
+    @router.post("/{key}/alpha", dependencies=[Depends(require_owner)])
     async def set_alpha(key: str, request: Request) -> dict[str, Any]:
         body = await json_body(request)
         alpha = body.get("alpha")

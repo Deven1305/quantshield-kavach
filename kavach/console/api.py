@@ -11,6 +11,11 @@
   as the key the owner picks; nothing here can skip a check.
 - ``GET /kavach/desk``, ``POST /kavach/desk/start``, ``/stop`` and ``/mistake``: the sample desk on live prices, and
   one of the mistakes real bots make, sent through the gate when the owner clicks it.
+- ``POST /kavach/console/reset``: the team's reset between visitors (owner PIN and TOTP): stop the desk and the replay,
+  cancel resting orders, put every key back to Normal and start the drift watch afresh.
+
+On a public link (KAVACH_OWNER_PIN set) checks and writes count against limits every visitor shares; see
+``kavach.gateway.app.OwnerGuard``.
 """
 
 from __future__ import annotations
@@ -24,11 +29,21 @@ from fastapi.responses import JSONResponse
 from kavach.console.account import account_view
 from kavach.console.check import fetch_book, report, what_if_state
 from kavach.console.impact import backtest_numbers, live_numbers, option_chain
-from kavach.gateway.app import KavachHTTPError, json_body, require_admin
+from kavach.delta.models import CANCEL_EVERY_KIND
+from kavach.gateway.app import (
+    OWNER_HEADER,
+    KavachHTTPError,
+    json_body,
+    owner_guard,
+    require_admin,
+    require_owner,
+    visitor_limit,
+)
 from kavach.gateway.service import GatewayService
 from kavach.sims.bots.live_desk import MISTAKES, LiveDesk
 from kavach.sims.principals import FLEET_ID
 from kavach.venue.replay import ReplayVenue
+from kavach.watch.ladder import NORMAL
 
 ORDER_TYPES = ("limit_order", "market_order")
 MAX_TICKET_SIZE = 1_000_000  # a sanity bound on the form; the lane's own size limit is the real check
@@ -147,6 +162,8 @@ def create_console_router() -> APIRouter:
             "started_at": state.started_at,
             "inr_per_usd": getattr(settings, "inr_per_usd", None),
             "drift": _drift_model(state),
+            "owner_pin": owner_guard(request).enabled,
+            "owner": owner_guard(request).is_owner(request.headers.get(OWNER_HEADER)),
         }
 
     @router.get("/market")
@@ -179,7 +196,7 @@ def create_console_router() -> APIRouter:
         testnet = getattr(request.app.state, "testnet_account", None)
         return await account_view(service.venue, testnet, rate, service.state)
 
-    @router.post("/console/check")
+    @router.post("/console/check", dependencies=[Depends(visitor_limit("check"))])
     async def check(request: Request) -> dict[str, Any]:
         body = await json_body(request)
         service = _service(request)
@@ -201,14 +218,14 @@ def create_console_router() -> APIRouter:
         market = getattr(request.app.state, "market", None)
         return report(service, result, order, market=market, book=book, watch=watch, what_if=what_if)
 
-    @router.post("/console/order")
+    @router.post("/console/order", dependencies=[Depends(visitor_limit("write"))])
     async def place(request: Request) -> JSONResponse:
         body = await json_body(request)
         principal = _api_key(request, body.get("principal"))
         result = await _service(request).place_order(principal, ticket_order(body))
         return JSONResponse({"status": result.status_code, "response": result.payload})
 
-    @router.post("/console/cancel")
+    @router.post("/console/cancel", dependencies=[Depends(visitor_limit("write"))])
     async def cancel(request: Request) -> JSONResponse:
         body = await json_body(request)
         principal = _api_key(request, body.get("principal"))
@@ -224,7 +241,7 @@ def create_console_router() -> APIRouter:
         desk = _desk(request)
         return desk.status() if desk is not None else {"running": False, "principal": FLEET_ID}
 
-    @router.post("/desk/start", status_code=202)
+    @router.post("/desk/start", status_code=202, dependencies=[Depends(visitor_limit("write"))])
     async def desk_start(request: Request) -> dict[str, Any]:
         service = _service(request)
         if isinstance(service.venue, ReplayVenue) and service.venue.name == "replay":
@@ -238,7 +255,7 @@ def create_console_router() -> APIRouter:
         desk.start()
         return desk.status()
 
-    @router.post("/desk/mistake")
+    @router.post("/desk/mistake", dependencies=[Depends(visitor_limit("write"))])
     async def desk_mistake(request: Request) -> dict[str, Any]:
         desk = _desk(request)
         if desk is None or not desk.running:
@@ -248,12 +265,46 @@ def create_console_router() -> APIRouter:
             raise KavachHTTPError(400, "bad_request", f"kind must be one of {list(MISTAKES)}")
         return await desk.mistake_once(kind)
 
-    @router.post("/desk/stop", status_code=202)
+    @router.post("/desk/stop", status_code=202, dependencies=[Depends(visitor_limit("write"))])
     async def desk_stop(request: Request) -> dict[str, Any]:
         desk = _desk(request)
         if desk is None or not desk.running:
             raise KavachHTTPError(409, "DESK_NOT_RUNNING", "the sample desk is not running")
         await desk.stop()
         return desk.status()
+
+    @router.post("/console/reset", dependencies=[Depends(require_owner)])
+    async def reset_demo(request: Request) -> dict[str, Any]:
+        """Back to a clean demo after a visitor's session. Needs the owner's TOTP as well as the PIN: it lowers keys
+        out of L3, L4 and FROZEN_2FA, which is the owner's call everywhere else too."""
+        body = await json_body(request)
+        service = _service(request)
+        if not service.verify_owner_code(str(body.get("code") or "")):
+            raise KavachHTTPError(403, "TOTP_INVALID", "invalid TOTP code")
+        state = request.app.state
+        desk = _desk(request)
+        desk_stopped = bool(desk is not None and desk.running)
+        if desk is not None and desk_stopped:
+            await desk.stop()
+        scenarios = getattr(state, "scenarios", None)
+        replay_stopped = bool(scenarios is not None and scenarios.stop())
+        cancel = await service.cancel_all(FLEET_ID, dict(CANCEL_EVERY_KIND))  # every resting order on the account
+        ladder = getattr(state, "ladder", None)
+        resumed = []
+        if ladder is not None:
+            for key, info in ladder.ladder.modes().items():
+                if info["mode"] != NORMAL:
+                    ladder.resume(key)
+                    resumed.append(key)
+        watcher = getattr(state, "watcher", None)
+        if watcher is not None:
+            watcher.reset_drift()
+        return {
+            "desk_stopped": desk_stopped,
+            "replay_stopped": replay_stopped,
+            "orders_cancelled": cancel.status_code == 200,
+            "keys_back_to_normal": resumed,
+            "drift_reset": watcher is not None,
+        }
 
     return router

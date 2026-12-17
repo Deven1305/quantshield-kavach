@@ -38,7 +38,7 @@ from kavach.console.account import TestnetAccount
 from kavach.console.api import create_console_router
 from kavach.delta.rest import DeltaRest
 from kavach.delta.ws import DeltaWS
-from kavach.gateway.app import create_app
+from kavach.gateway.app import OwnerGuard, create_app
 from kavach.gateway.approvals import ApprovalBook
 from kavach.gateway.bus import EventBus
 from kavach.gateway.decision import DecisionEngine
@@ -412,6 +412,8 @@ def make_lifespan(settings: Settings | None = None, *, db: str | Path | None = N
             app.state.heartbeat = keeper
             token = resolved.kavach_admin_token
             app.state.admin_token = token.get_secret_value() if token else None
+            pin = resolved.kavach_owner_pin
+            app.state.owner_guard = OwnerGuard(pin.get_secret_value() if pin else None)
             agent_token = resolved.client_tokens().get(AGENT_ID)
             app.state.agent_token = agent_token.get_secret_value() if agent_token else None
             tasks = [

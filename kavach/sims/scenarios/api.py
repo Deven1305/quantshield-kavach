@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, Request
 from kavach.agent.mcp_server import build_server
 from kavach.agent.scripted_agent import run_script
 from kavach.alerts.dispatcher import Notifier
-from kavach.gateway.app import KavachHTTPError, json_body, require_admin
+from kavach.gateway.app import KavachHTTPError, json_body, require_admin, visitor_limit
 from kavach.gateway.bus import EventBus
 from kavach.sims.scenarios.s1_crash import S1Config, report, run_s1
 from kavach.sims.scenarios.s3_marketplace import report as report_s3
@@ -149,7 +149,7 @@ def _runner(request: Request) -> ScenarioRunner:
 def create_scenario_router() -> APIRouter:
     router = APIRouter(prefix="/kavach/scenarios", dependencies=[Depends(require_admin)])
 
-    @router.post("/s1", status_code=202)
+    @router.post("/s1", status_code=202, dependencies=[Depends(visitor_limit("write"))])
     async def start_s1(request: Request) -> dict[str, Any]:
         body = await json_body(request)
         speed = body.get("speed", 60)
@@ -171,7 +171,7 @@ def create_scenario_router() -> APIRouter:
             raise KavachHTTPError(409, "SCENARIO_RUNNING", str(exc)) from exc
         return {"started": True, "speed": speed}
 
-    @router.post("/s1/stop", status_code=202)
+    @router.post("/s1/stop", status_code=202, dependencies=[Depends(visitor_limit("write"))])
     async def stop_s1(request: Request) -> dict[str, Any]:
         if not _runner(request).stop():
             raise KavachHTTPError(409, "SCENARIO_NOT_RUNNING", "scenario 1 is not running")
@@ -185,7 +185,7 @@ def create_scenario_router() -> APIRouter:
     async def status(request: Request) -> dict[str, Any]:
         return dict(_runner(request).state)
 
-    @router.post("/s2", status_code=202)
+    @router.post("/s2", status_code=202, dependencies=[Depends(visitor_limit("write"))])
     async def start_s2(request: Request) -> dict[str, Any]:
         token = getattr(request.app.state, "agent_token", None)
         if not token:
@@ -209,7 +209,7 @@ def create_scenario_router() -> APIRouter:
         _keep(request, asyncio.create_task(run()))
         return {"started": True}
 
-    @router.post("/s3", status_code=202)
+    @router.post("/s3", status_code=202, dependencies=[Depends(visitor_limit("write"))])
     async def start_s3(request: Request) -> dict[str, Any]:
         bus: EventBus = request.app.state.gateway.bus
         runner = _runner(request)

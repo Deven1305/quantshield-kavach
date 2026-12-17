@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
-from kavach.gateway.app import KavachHTTPError, json_body, require_admin
+from kavach.gateway.app import KavachHTTPError, json_body, require_admin, require_owner
 from kavach.lanes.service import LaneError, LaneService
 
 
@@ -46,13 +46,13 @@ def create_lane_router() -> APIRouter:
     async def history(key: str, request: Request) -> list[dict[str, Any]]:
         return [v.as_dict() for v in _lanes(request).store.history(key)]
 
-    @router.post("/{key}/learn")
+    @router.post("/{key}/learn", dependencies=[Depends(require_owner)])
     async def learn(key: str, request: Request) -> dict[str, Any]:
         lanes = _lanes(request)
         _guard(lambda: lanes.learn(key))
         return lanes.card(key)
 
-    @router.post("/{key}/edit")
+    @router.post("/{key}/edit", dependencies=[Depends(require_owner)])
     async def edit(key: str, request: Request) -> dict[str, Any]:
         body = await json_body(request)
         changes = body.get("changes")
@@ -62,7 +62,7 @@ def create_lane_router() -> APIRouter:
         _guard(lambda: lanes.edit(key, changes))
         return lanes.card(key)
 
-    @router.post("/{key}/approve")
+    @router.post("/{key}/approve", dependencies=[Depends(require_owner)])
     async def approve(key: str, request: Request) -> dict[str, Any]:
         body = await json_body(request)
         version = body.get("version")
