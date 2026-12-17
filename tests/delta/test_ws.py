@@ -98,8 +98,9 @@ async def test_private_socket_authenticates_first_and_filters_heartbeats():
 async def test_failed_auth_raises_instead_of_retrying_forever():
     socket = FakeSocket([{"type": "key-auth", "success": False, "status": "invalid_signature"}])
     ws = DeltaWS(PRIVATE, api_key="key-1", api_secret="secret-1", connect=FakeConnector(socket), sleep=no_sleep)
-    with pytest.raises(DeltaAuthError, match="invalid_signature"):
+    with pytest.raises(DeltaAuthError, match="invalid_signature") as refused:
         await asyncio.wait_for(take(ws, 1), timeout=5)
+    assert refused.value.code == "invalid_signature"  # what the console shows, without the message
 
 
 async def test_connection_errors_back_off_then_give_up_when_told_to():

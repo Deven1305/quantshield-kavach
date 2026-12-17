@@ -97,7 +97,8 @@ class DeltaWS:
             )
             reply = await asyncio.wait_for(self._await_auth_reply(ws), timeout=self._auth_timeout)
             if not reply.get("success"):
-                raise DeltaAuthError(f"WebSocket key-auth failed ({reply.get('status', 'no status')})")
+                status = reply.get("status")
+                raise DeltaAuthError(f"WebSocket key-auth failed ({status or 'no status'})", code=status)
         await ws.send(json.dumps({"type": "enable_heartbeat"}))
         if self._subscriptions:
             await ws.send(json.dumps(self._subscribe_message()))
