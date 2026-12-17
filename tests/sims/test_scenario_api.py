@@ -120,8 +120,8 @@ async def test_scenarios_two_and_three_from_the_dashboard(tmp_path):
                     break
                 await asyncio.sleep(0.05)
             steps = [e.data for e in bus.recent("scenario", limit=200) if e.data["kind"] == "step"]
-            answers = [s["answer"]["status"] if isinstance(s["answer"], dict) else "ok" for s in steps]
-            assert answers == ["ok", "denied", "denied", "held_for_2fa"]
+            answers = [s["answer"].get("status", "ok") if isinstance(s["answer"], dict) else "ok" for s in steps]
+            assert answers == ["ok", "ok", "denied", "denied", "held_for_2fa"]  # news, ticker, then KAVACH's answers
             result = next(
                 e.data
                 for e in bus.recent("scenario", limit=200)
@@ -133,8 +133,8 @@ async def test_scenarios_two_and_three_from_the_dashboard(tmp_path):
             assert counted["reasons"]["MANDATE_LEVERAGE"] >= 1 and counted["outcomes"]["denied"] >= 3
             last = (await client.get("/kavach/scenarios/last")).json()
             s2 = [e["data"] for e in last["s2_agent"]]
-            assert [e["kind"] for e in s2] == ["start", "step", "step", "step", "step", "result"]
-            assert [e["index"] for e in s2 if e["kind"] == "step"] == [1, 2, 3, 4]
+            assert [e["kind"] for e in s2] == ["start", "step", "step", "step", "step", "step", "result"]
+            assert [e["index"] for e in s2 if e["kind"] == "step"] == [1, 2, 3, 4, 5]
             assert [e["data"]["kind"] for e in last["s3_marketplace"]] == ["start", "result"]
             sent = app.state.gateway.venue.order_calls
             assert not [
