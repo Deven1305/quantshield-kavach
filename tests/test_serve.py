@@ -1,13 +1,19 @@
-"""The laptop launcher: finding the tunnel and its address, the web app's environment, and the restart limit."""
+"""The laptop launcher: finding the tunnel and its address, the web app's environment, the restart limit, and the
+health watch that restarts hung parts and re-opens a dead tunnel."""
 
 import json
 import socket
+
+import httpx
+import respx
 
 from kavach.tools import serve
 from kavach.tools.serve import (
     RESTART_LIMIT,
     RESTART_WINDOW,
+    HealthWatch,
     Part,
+    answers,
     cloudflare_url,
     find_tool,
     link_note,
@@ -83,3 +89,32 @@ def test_a_tool_is_found_where_its_installer_put_it(tmp_path, monkeypatch):
     assert find_tool("tailscale", which=lambda name: None) == str(exe)  # not on PATH yet
     assert find_tool("tailscale", which=lambda name: "C:/bin/tailscale.exe") == "C:/bin/tailscale.exe"
     assert find_tool("nothing-like-this", which=lambda name: None) is None
+
+
+def test_a_hung_server_is_restarted_after_three_failed_checks():
+    watch = HealthWatch(failures_to_act=3)
+    assert [watch.observe(False, None) for _ in range(3)] == [None, None, "restart"]
+    assert watch.local_failures == 0  # it starts counting again after acting
+    assert [watch.observe(ok, None) for ok in (False, False, True, False, False)] == [None] * 5  # a blip resets
+
+
+def test_a_dead_public_link_gets_its_tunnel_reopened_only_while_the_laptop_answers():
+    watch = HealthWatch(failures_to_act=3)
+    assert [watch.observe(True, False) for _ in range(3)] == [None, None, "reopen"]
+    assert [watch.observe(True, None) for _ in range(5)] == [None] * 5  # no public link: nothing to reopen
+    assert watch.observe(False, False) is None and watch.observe(False, False) is None
+    assert watch.observe(False, False) == "restart"  # the laptop's own copy is down: restart, not reopen
+
+
+def test_health_checks_run_every_thirty_seconds():
+    watch = HealthWatch(every=30.0, last=100.0)
+    assert not watch.due(110.0) and watch.due(131.0) and not watch.due(140.0) and watch.due(161.5)
+
+
+@respx.mock
+def test_a_probe_answers_below_500_only():
+    respx.get("http://127.0.0.1:4173/kavach/health").mock(side_effect=[httpx.Response(200), httpx.Response(502)])
+    respx.get("https://down.example/kavach/health").mock(side_effect=httpx.ConnectError("refused"))
+    assert answers("http://127.0.0.1:4173/kavach/health") is True
+    assert answers("http://127.0.0.1:4173/kavach/health") is False
+    assert answers("https://down.example/kavach/health") is False

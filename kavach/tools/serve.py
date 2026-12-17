@@ -5,7 +5,9 @@
 
 It checks .env, builds the web app, starts the server (127.0.0.1:8080) and the web app (127.0.0.1:4173), opens the
 tunnel and prints the public link. While it runs it keeps the computer awake, restarts any part that stops, and on
-Windows every part ends with it, however it ends. Logs go to data/logs/. Stop it with Ctrl+C.
+Windows every part ends with it, however it ends. Every 30 s it also asks the web app and the public link whether they
+answer: a server or web app that hangs without stopping is restarted, and a public link that stops answering gets its
+tunnel re-opened (``HealthWatch``). Logs go to data/logs/. Stop it with Ctrl+C.
 """
 
 from __future__ import annotations
@@ -37,6 +39,8 @@ LOG_DIR = REPO_ROOT / "data" / "logs"
 CLOUDFLARE_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 RESTART_LIMIT = 5  # starts of one part within RESTART_WINDOW seconds before the launcher gives up on it
 RESTART_WINDOW = 300.0
+HEALTH_EVERY_SECONDS = 30.0  # how often the launcher asks the web app and the public link whether they answer
+HEALTH_FAILURES = 3  # failed checks in a row before it acts
 TUNNELS = ("auto", "tailscale", "cloudflare", "none")
 
 
@@ -243,6 +247,46 @@ def build_web(node: str) -> int:
     return 0
 
 
+@dataclass
+class HealthWatch:
+    """What to do about parts that hang rather than stop. Each check asks the web app for /kavach/health through its
+    proxy (so the server must answer too) and, when there is one, the public link. HEALTH_FAILURES local failures in a
+    row mean "restart" (the server and the web app); as many public failures while the laptop's own copy answers mean
+    "reopen" (the tunnel). A single slow answer never triggers anything."""
+
+    every: float = HEALTH_EVERY_SECONDS
+    failures_to_act: int = HEALTH_FAILURES
+    local_failures: int = 0
+    public_failures: int = 0
+    last: float = 0.0
+
+    def due(self, now: float) -> bool:
+        if now - self.last < self.every:
+            return False
+        self.last = now
+        return True
+
+    def observe(self, local_ok: bool, public_ok: bool | None) -> str | None:
+        """Record one check (``public_ok`` None: no public link to check) and return "restart", "reopen" or None."""
+        self.local_failures = 0 if local_ok else self.local_failures + 1
+        self.public_failures = 0 if public_ok is None or public_ok else self.public_failures + 1
+        if self.local_failures >= self.failures_to_act:
+            self.local_failures = self.public_failures = 0
+            return "restart"
+        if local_ok and self.public_failures >= self.failures_to_act:
+            self.public_failures = 0
+            return "reopen"
+        return None
+
+
+def answers(url: str, *, timeout: float = 5) -> bool:
+    """One health probe: True when the URL answers below HTTP 500 within ``timeout`` seconds."""
+    try:
+        return httpx.get(url, timeout=timeout).status_code < 500
+    except httpx.HTTPError:
+        return False
+
+
 def open_funnel(tailscale: str, port: int) -> bool:
     print("Opening Tailscale Funnel (the first time, it may ask you to allow Funnel in your browser) ...")
     try:
@@ -382,8 +426,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         if link:
             print("Checking the public link from the internet ...", flush=True)
         print_ready(link, WEB_PORT, link_note(link, tunnel))
+        health = HealthWatch(last=time.monotonic())
         while True:
             time.sleep(2)
+            if health.due(time.monotonic()):
+                local_ok = answers(f"http://127.0.0.1:{WEB_PORT}/kavach/health")
+                public_ok = answers(f"{link}/kavach/health", timeout=10) if link else None
+                action = health.observe(local_ok, public_ok)
+                if action == "restart":
+                    print("The server or the web app stopped answering; restarting both.", flush=True)
+                    for part in parts[:2]:
+                        part.stop()
+                        part.start(time.monotonic())
+                    if not wait_until_up(f"http://127.0.0.1:{API_PORT}/kavach/health", 90):
+                        print(f"The server did not come back yet: see {parts[0].log}", flush=True)
+                elif action == "reopen" and tunnel == "tailscale" and tailscale:
+                    print("The public link stopped answering; re-opening Tailscale Funnel.", flush=True)
+                    if not open_funnel(tailscale, WEB_PORT):
+                        print("Funnel did not re-open: run `tailscale funnel --bg 4173` to see why.", flush=True)
+                elif action == "reopen" and tunnel == "cloudflare":
+                    print("The public link stopped answering; restarting the tunnel.", flush=True)
+                    parts[-1].stop()  # the loop below starts it again and prints the new address
             for part in parts:
                 if part.running():
                     continue
