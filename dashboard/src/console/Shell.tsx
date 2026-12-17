@@ -121,7 +121,7 @@ function OwnerMode() {
               const r = await postJSON("/kavach/console/reset", { code });
               refresh();
               return r.status === 200
-                ? "Reset: desk and replay stopped, orders cancelled, every key Normal."
+                ? "Done: every key is Normal again."
                 : `Refused: ${r.data?.error?.message ?? r.data?.error?.code ?? r.status}`;
             }}
           />
@@ -131,7 +131,7 @@ function OwnerMode() {
   }
   return (
     <>
-      <button className="btn mb-2 w-full justify-center" onClick={() => setOpen(true)} title="Owner actions need the team's PIN">
+      <button className="btn mb-2 w-full justify-center" onClick={() => setOpen(true)}>
         <Icon name="lock" size={15} /> Owner mode
       </button>
       {open ? (
