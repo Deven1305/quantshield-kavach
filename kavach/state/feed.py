@@ -73,13 +73,18 @@ def option_chain(product: Product) -> str | None:
     return f"{product.underlying}-{expiry:%d%m%y}"
 
 
-def market_symbols(products: Iterable[Product], underlyings: Sequence[str]) -> tuple[list[str], list[str]]:
-    """(mark_price symbols, ticker symbols) for the underlyings our lanes trade: perps, plus their option chains."""
+def market_symbols(
+    products: Iterable[Product], underlyings: Sequence[str], *, also_perps: Sequence[str] = ()
+) -> tuple[list[str], list[str]]:
+    """(mark_price symbols, ticker symbols) for the underlyings our lanes trade: perps, plus their option chains.
+    ``also_perps`` adds the marks of other perpetuals (the console's watchlist): an order for a coin no lane trades is
+    then refused for its lane, with that reason, instead of as unpriced."""
     wanted = set(underlyings)
     products = list(products)
     perps = sorted({p.symbol for p in products if p.is_perpetual and p.underlying in wanted})
     chains = sorted({c for p in products if p.underlying in wanted and (c := option_chain(p))})
-    return [f"MARK:{s}" for s in perps], perps + chains
+    extra = {p.symbol for p in products if p.is_perpetual and p.symbol in set(also_perps)}
+    return [f"MARK:{s}" for s in sorted({*perps, *extra})], perps + chains
 
 
 class DeltaStateFeed:

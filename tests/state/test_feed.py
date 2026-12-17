@@ -75,6 +75,12 @@ def test_subscription_symbols_cover_perps_and_option_chains():
     assert option_chain(PRODUCTS["BTCUSD"]) is None
 
 
+def test_watchlist_perps_get_marks_so_their_orders_are_judged_by_the_lane():
+    marks, tickers = market_symbols(PRODUCTS.values(), ["BTC"], also_perps=("SOLUSD", "NOPEUSD", "BTCUSD"))
+    assert marks == ["MARK:BTCUSD", "MARK:SOLUSD"]  # a perpetual that exists, once; an unknown symbol is left out
+    assert tickers == ["BTCUSD", "BTC-171025"]  # no option chains for coins no lane trades
+
+
 @respx.mock
 async def test_seed_loads_positions_and_open_orders_for_the_default_principal():
     respx.get(f"{TESTNET}/v2/positions/margined").mock(
