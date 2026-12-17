@@ -180,7 +180,7 @@ function KeyCard({ k }: { k: any }) {
   const kinds = (lane.allowed_kinds ?? []).map((x: string) => KINDS[x] ?? x).join(", ");
   const freeze = async () => {
     const r = await postJSON(`/kavach/keys/${k.id}/mode`, { mode: "FROZEN_2FA", cause: "owner froze the key" });
-    notify(r.status === 200 ? `${k.label} frozen: its risky orders are cancelled` : `Could not freeze: ${r.status}`);
+    notify(r.status === 200 ? `${k.label} frozen: its risky orders are cancelled` : `Could not freeze: ${r.data?.error?.message ?? r.status}`);
     refresh();
   };
   const positions = Object.entries(k.positions ?? {}).filter(([, size]) => size);
@@ -230,7 +230,7 @@ function KeyCard({ k }: { k: any }) {
               onSubmit={async (code) => {
                 const r = await postJSON(`/kavach/keys/${k.id}/resume`, { code });
                 refresh();
-                return r.status === 200 ? "resumed: back to normal" : `refused: ${r.data?.error?.code ?? r.status}`;
+                return r.status === 200 ? "resumed: back to normal" : `refused: ${r.data?.error?.message ?? r.data?.error?.code ?? r.status}`;
               }}
             />
           ) : null}

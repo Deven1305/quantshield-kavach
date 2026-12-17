@@ -44,7 +44,7 @@ export function Alerts() {
                           onSubmit={async (code) => {
                             const r = await postJSON(`/kavach/approvals/${a.id}`, { code, approve: true });
                             refresh();
-                            return r.status === 200 ? "approved and sent" : `refused: ${r.data?.error?.code ?? r.status}`;
+                            return r.status === 200 ? "approved and sent" : `refused: ${r.data?.error?.message ?? r.data?.error?.code ?? r.status}`;
                           }}
                         />
                         <button
